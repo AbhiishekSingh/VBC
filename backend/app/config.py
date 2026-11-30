@@ -126,15 +126,35 @@ class Settings(BaseSettings):
     #: returns 500 with an empty `status_cd: "0"` body and no error object,
     #: which reads like a server fault rather than a wrong path.
     finagg_version: str = "fin-v1"
+    #: SEARCH ONLY. The two Common APIs are on DIFFERENT GSP versions, which
+    #: cost two months to discover: search is `v1.3`, returns is `v1.0`.
+    #: Confirmed 2026-11-30 against 200s on both. One setting for both would
+    #: be simpler and would break one of them whichever value it held.
     finagg_gsp_version: str = "v1.3"
-    #: Endpoint actions. `TP` for search is confirmed working. The returns
-    #: action is NOT confirmed — `RETTRACK` is the GSTN contract's value and
-    #: a placeholder here, because search turned out to be `TP` rather than
-    #: the contract's `SEARCHGSTIN`, so the contract is not a safe guide.
-    #: Settings rather than constants so the value can be corrected from the
-    #: environment the moment FinAGG answers, without a deploy.
+    #: RETURNS ONLY. FinAGG support pointed at GSTN's own portal page for
+    #: "View and Track Returns", which documents `commonapi/v1.0/returns`.
+    #: On `v1.3` this endpoint answered every request — including one with
+    #: no parameters at all — with HTTP 500 and a bare `{"status_cd": "0"}`
+    #: in under a second, never reaching GSTN.
+    finagg_returns_gsp_version: str = "v1.0"
+    #: Endpoint actions, both CONFIRMED against a 200: search on 2026-09-09,
+    #: returns on 2026-11-30. `RETTRACK` was right from the start — what was
+    #: wrong was the version above and the missing `type` below, two faults
+    #: at once, which is why varying the action alone never helped. Settings
+    #: rather than constants so a correction is an .env change, not a deploy.
     finagg_search_action: str = "TP"
     finagg_returns_action: str = "RETTRACK"
+    #: GSTN's `type` filter on returns. EMPTY MEANS EVERY RETURN TYPE, and
+    #: that is what C2 needs — a vendor's compliance is not one form.
+    #:
+    #: Do not "fix" this to a value that looks tidier. The parameter must be
+    #: PRESENT and empty. `type=ALL` is not a GSTN value and comes back
+    #: `RET13510 No Record found`, which is indistinguishable from a vendor
+    #: who genuinely filed nothing — a wrong default here would read as an
+    #: adverse finding about the wrong party. The real codes are GSTN's
+    #: short forms (`R1`, `R3B`, `R4`), note NOT the `GSTR1`/`GSTR3B` spelling
+    #: the response itself uses for `rtntype`.
+    finagg_returns_type: str = ""
     #: Per-call price in paisa. Zero until FinAGG quotes one: a call priced
     #: at zero is waved through the spend guard, so leaving these at 0 while
     #: the real contract bills would under-report the cost of a run. Set

@@ -16,23 +16,59 @@ token, no ``app_key`` encryption and no session state.
 
 What remains is enough:
 
-  ``GET /fin-v1/commonapi/v1.3/search?action=TP``   → C1, C3, C4, C5
-  ``GET /fin-v1/commonapi/v1.3/returns``            → C2
+  ``GET /fin-v1/commonapi/v1.3/search?action=TP``              → C1, C3, C4, C5
+  ``GET /fin-v1/commonapi/v1.0/returns?action=RETTRACK&type=`` → C2
 
 Two calls, no consent, the whole Compliance pillar.
 
-THE PATH AND ACTION ARE NOT WHAT THE DOCS IMPLY
------------------------------------------------
-`fin-v1`, `v1.3` and `action=TP` were supplied by FinAGG support on
-2026-09-09 and confirmed with a 200. The values the portal and the GSTN
-contract imply — `v1`, `v1.2`, `action=SEARCHGSTIN` — return HTTP 500 with
-a bare ``{"status_cd": "0"}`` and no error object, byte-identical for a
-valid GSTIN and a malformed one. That reads like a provider outage rather
-than a bad request, so it is worth stating plainly: a 500 with an empty
-status body here means the PATH or ACTION is wrong, not the GSTIN.
+THE TWO ENDPOINTS ARE ON DIFFERENT VERSIONS
+-------------------------------------------
+Read that pair of URLs again: **v1.3 for search, v1.0 for returns.** That
+is not a typo and it is the single most expensive fact in this module.
 
-The returns action is still unconfirmed. Both actions come from Settings so
-a correction needs an environment change, not a deploy.
+`fin-v1`, `v1.3` and `action=TP` were supplied by FinAGG support on
+2026-09-09 and confirmed with a 200. Returns was then left on `v1.3` for
+two months on the reasonable assumption that two endpoints sharing a path
+prefix share a version. They do not.
+
+On `v1.3`, returns answered EVERY request — `action=RETTRACK`, `action=TP`,
+and no action at all — with HTTP 500 and a bare ``{"status_cd": "0"}``,
+17 bytes, identical to the byte. Three structurally different requests, one
+response. What eventually broke the deadlock was not another guess at the
+action but the response HEADERS: the failure came back in under a second
+with no ``x-amzn-ErrorType``, while the working search took ~17 seconds.
+A call that fails faster than the network round trip never left their
+service. That ruled out GSTN, the GSTIN and the year in one observation.
+
+TWO FAULTS AT ONCE, WHICH IS WHY SWEEPING ONE VARIABLE NEVER HELPED
+--------------------------------------------------------------------
+FinAGG support pointed at GSTN's own portal page for "View and Track
+Returns", which documents BOTH corrections together:
+
+    GET https://<domain>/commonapi/v1.0/returns
+    URL Parameters:  gstin={}&fy={}&type={}
+    API Action:      RETTRACK
+
+`RETTRACK` had been right all along. Wrong were the version AND a third
+parameter, ``type``, that no FinAGG document mentions and we had never
+sent. Each alone produced the same opaque 500, so every sweep that varied
+one while holding the other wrong came back uniformly negative — which
+reads as evidence that the varied thing is not the problem. It was not;
+both were. Worth remembering the shape of that trap.
+
+``type`` MUST BE PRESENT AND EMPTY
+-----------------------------------
+Empty returns every form; `R1` and `R3B` filter to one. ``type=ALL`` is NOT
+a GSTN value: it comes back ``RET13510 No Record found for the provided
+Inputs`` — the SAME response a vendor who has genuinely filed nothing
+produces. A plausible-looking wrong default here would have printed an
+adverse compliance finding about a compliant vendor, and nothing in the
+response would have flagged it. It is a setting, and the comment in
+`config.py` says why it must stay empty.
+
+Note the asymmetry, which is GSTN's and not ours: the REQUEST filter uses
+`R1`/`R3B`, the RESPONSE reports `rtntype` as `GSTR1`/`GSTR3B`. Do not
+"align" them.
 
 THE ENVELOPE
 ------------
@@ -54,6 +90,23 @@ and the nested ``pradr.addr`` all match the standard GSTN contract. The
 response also carries ``nba`` (nature of business as a real array, preferred
 over splitting ``pradr.ntr``), ``adadr`` (additional places of business),
 ``einvoiceStatus`` and ``lstupdt``.
+
+Returns, verified against a live 200 on 2026-11-30. The container is
+``EFiledlist``; each row carries ``rtntype`` (`GSTR1`/`GSTR3B`), ``ret_prd``
+(MMYYYY), ``dof``, ``arn``, ``status`` (`Filed`), ``mof`` (`ONLINE`) and
+``valid``.
+
+TWO TRAPS IN THOSE ROWS
+-----------------------
+``dof`` is **DD-MM-YYYY with HYPHENS** — `30-01-2025` is the 30th of
+January. Search's ``rgdt`` is DD/MM/YYYY with SLASHES. `_iso` used to read
+any hyphen as "already ISO" and pass the string through untouched, so a
+filing date arrived as `30-01-2025`: a string that looks like ISO, sorts
+like ISO, and means the year 30. Nothing downstream could have caught it.
+
+``valid`` is NOT always present — one row in the live sample omits it
+entirely while still reporting ``status: "Filed"``. So its absence means
+the field was not sent, never that the filing is invalid.
 
 Anything this adapter cannot read becomes ``unavailable`` with the payload
 attached, never a clean-looking empty result. That is the same inversion the
@@ -84,18 +137,30 @@ from app.providers.base import (
 
 logger = logging.getLogger(__name__)
 
-#: Fallback actions, used only when the settings carry none. `TP` for search
-#: is confirmed against a 200; the returns action is unconfirmed.
+#: Fallback actions, used only when the settings carry none. BOTH are now
+#: confirmed against a 200 — search 2026-09-09, returns 2026-11-30.
 #:
-#: The GSTN contract's `SEARCHGSTIN` was wrong — FinAGG uses `TP`. That is
-#: the reason `ACTION_RETURNS` is not trusted either: the contract has
-#: already been shown not to describe this GSP. Both now come from Settings
-#: so a correction does not need a code change.
+#: The GSTN contract's `SEARCHGSTIN` was wrong and FinAGG uses `TP`, which
+#: is why `ACTION_RETURNS` was distrusted for two months. That distrust was
+#: misplaced: `RETTRACK` was correct from the start. The faults were the
+#: GSP version and a missing `type` parameter — see the module header.
 ACTION_SEARCH = "TP"
 ACTION_RETURNS = "RETTRACK"
 
 #: A GSTIN is 15 characters: 2 state code, 10 PAN, 1 entity, 1 Z, 1 check.
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$")
+
+#: The Indian financial year as GSTN wants it: ``2024-25``, April to March.
+#:
+#: CHECKED HERE FOR THE SAME REASON THE GSTIN IS. A malformed year is not
+#: refused with a useful message — it comes back as the same bare
+#: ``{"status_cd": "0"}`` that a wrong path or action produces, so
+#: ``2024-2025`` and an unconfirmed action value look identical from the
+#: outside. One is a typo an analyst fixes in the form in two seconds; the
+#: other needs FinAGG support. Separating them BEFORE the call is the
+#: whole value of validating here, and `search_gstin` has always done it
+#: for its own input while this call sent the year unchecked.
+FY_RE = re.compile(r"^(20[0-9]{2})-([0-9]{2})$")
 
 #: GSTN registration status values, lowercased for comparison.
 STATUS_ACTIVE = "active"
@@ -133,11 +198,24 @@ class FinaggProvider(HttpProvider):
                 "same as a vendor having no GST registration."
             )
 
+    def _gsp_version(self, which: str) -> str:
+        """The GSP version for ONE endpoint.
+
+        Search and returns are on different versions — `v1.3` and `v1.0`.
+        A single shared setting cannot express that, and whichever value it
+        held would break the other call. See the module header.
+        """
+        if which == "returns":
+            configured = (self.settings.finagg_returns_gsp_version or "").strip()
+            if configured:
+                return configured
+        return self.settings.finagg_gsp_version
+
     def _url(self, path: str) -> str:
         return (
             f"{self.settings.finagg_base_url.rstrip('/')}"
             f"/{self.settings.finagg_version}/commonapi"
-            f"/{self.settings.finagg_gsp_version}/{path}"
+            f"/{self._gsp_version(path)}/{path}"
         )
 
     def _headers(self) -> dict:
@@ -249,12 +327,19 @@ class FinaggProvider(HttpProvider):
         self._require_key()
         gstin = (gstin or "").strip().upper()
         if not GSTIN_RE.match(gstin):
-            raise ValueError(f"'{gstin}' is not a valid GSTIN.")
+            # The same message `search_gstin` gives. This read "'X' is not
+            # a valid GSTIN." and stopped there, so the analyst learned
+            # that it was wrong but not what right looks like.
+            raise ValueError(
+                f"'{gstin}' is not a valid GSTIN. Expected 15 characters: "
+                f"2-digit state code, PAN, entity number, Z, check digit."
+            )
 
         # Whether the year was chosen by the caller or derived here decides
         # if the prior-year fallback below is allowed to fire.
         caller_supplied_fy = bool(fy)
-        fy = fy or _current_fy()
+        fy = (fy or _current_fy()).strip()
+        _check_fy(fy)
 
         payload, data, rows = self._fetch_returns(gstin, fy)
 
@@ -341,6 +426,11 @@ class FinaggProvider(HttpProvider):
                 "action": self._action("returns"),
                 "gstin": gstin,
                 "fy": fy,
+                # PRESENT AND EMPTY ON PURPOSE. Empty means every return
+                # type; `ALL` is not a GSTN value and answers RET13510
+                # "No Record found", which is the same response a vendor
+                # who filed nothing produces. See config.finagg_returns_type.
+                "type": (self.settings.finagg_returns_type or "").strip(),
             },
         )
         self.spend.record("finagg.returns",
@@ -392,8 +482,70 @@ def _decode_envelope(payload):
         )
 
     status = str(payload.get("status_cd", "")).strip()
+
+    # GSTN's OWN error, which only started arriving once the returns call
+    # reached GSTN at all (2026-11-30). Before that every failure was the
+    # bare body handled below, so this branch had nothing to catch.
+    error = payload.get("error")
+    if status and status != "1" and isinstance(error, dict):
+        code = str(error.get("error_cd") or "").strip()
+        message = str(error.get("message") or "").strip()
+
+        # RET13510 IS NOT "THIS VENDOR FILED NOTHING".
+        #
+        # GSTN says the same thing for a vendor with no filings, a year it
+        # holds no data for, and a `type` filter that matches nothing — we
+        # produced it ourselves with `type=ALL`. Reading it as a compliance
+        # failure would print the most adverse finding C2 can make, about a
+        # vendor who may be fully compliant, with nothing in the response
+        # to contradict it. It stays UNAVAILABLE with GSTN's words shown.
+        if code.upper() == "RET13510":
+            _unreadable(
+                f"GSTN returned {code} {message!r} — no rows for this GSTIN, "
+                f"financial year and type together. This is NOT evidence the "
+                f"vendor filed nothing: the identical response comes back for "
+                f"a year GSTN holds no data for and for a type filter that "
+                f"matches nothing. Check the year, and check that "
+                f"VBC_FINAGG_RETURNS_TYPE is EMPTY — any other value filters "
+                f"and can empty a perfectly compliant result"
+            )
+
+        _unreadable(
+            f"GSTN returned {code or 'an error'} {message!r}. This came from "
+            f"GSTN rather than from the adapter, so the request shape was "
+            f"accepted and the inputs were not — read the message above "
+            f"before changing any setting"
+        )
+
     if status and status != "1":
-        _unreadable(f"provider reported status_cd={status!r}")
+        # NAME THE LIKELY CAUSE. This said only "provider reported
+        # status_cd='0'", which is the provider's words and tells the
+        # reader nothing they can act on.
+        #
+        # The module header already records what this body means, learned
+        # the hard way on 2026-09-09: a bare status_cd 0 with no error
+        # object means the PATH or ACTION is wrong, not the GSTIN. It is
+        # byte-identical for a valid and a malformed GSTIN, so the one
+        # reading an analyst naturally reaches for is the one it is not.
+        #
+        # That knowledge sat in a docstring nobody reads at 3pm with a
+        # client waiting. It belongs in the error.
+        _unreadable(
+            f"provider reported status_cd={status!r} with NO error object. "
+            f"That empty body means the request never reached GSTN — the "
+            f"PATH, VERSION or ACTION is wrong, not the GSTIN, and not the "
+            f"year. The same 17-byte body comes back for a valid and an "
+            f"invalid GSTIN alike. Known-good on 2026-11-30: search is "
+            f"commonapi/v1.3 action=TP, returns is commonapi/v1.0 "
+            f"action=RETTRACK with type present and EMPTY. The two "
+            f"endpoints are on DIFFERENT versions. All of it is settings "
+            f"(VBC_FINAGG_GSP_VERSION, VBC_FINAGG_RETURNS_GSP_VERSION, "
+            f"VBC_FINAGG_SEARCH_ACTION, VBC_FINAGG_RETURNS_ACTION, "
+            f"VBC_FINAGG_RETURNS_TYPE) so a correction is an .env change and "
+            f"a restart, not a deploy. Compare response times before "
+            f"guessing: a failure in under a second never left their "
+            f"service, while a real GSTN round trip takes ~17 seconds"
+        )
 
     if not is_blank(payload.get("rek")) or not is_blank(payload.get("hmac")):
         _unreadable("response carries rek/hmac, so the body is encrypted "
@@ -565,22 +717,44 @@ def _returns_key_present(data) -> bool:
 
 
 def _iso(value) -> str | None:
-    """GSTN dates are DD/MM/YYYY. Unlike FileSure, this one really is."""
+    """GSTN dates, day-first, in two different separators.
+
+    Search sends ``rgdt`` as `24/12/2019`. Returns sends ``dof`` as
+    `30-01-2025` — day-first too, but HYPHENATED.
+
+    This used to treat any hyphen as proof the string was already ISO and
+    return it verbatim, which was safe for as long as returns never worked.
+    The first live returns payload would have stored `30-01-2025` as the
+    filing date: a value that passes for ISO everywhere downstream, sorts
+    as the year 30, and makes `months_since_last_filing` nonsense. The
+    separator does not tell you the order. The FIRST COMPONENT does — four
+    digits is a year, anything else is a day.
+    """
     if is_blank(value):
         return None
     text = str(value).strip().split(" ")[0]
-    if "-" in text and len(text) >= 10:
-        return text[:10]
-    parts = text.split("/")
-    if len(parts) != 3:
-        return None
-    try:
-        day, month, year = (int(p) for p in parts)
-    except ValueError:
-        return None
-    if year < 100 or not (1 <= month <= 12 and 1 <= day <= 31):
-        return None
-    return f"{year:04d}-{month:02d}-{day:02d}"
+
+    for sep in ("-", "/"):
+        if sep not in text:
+            continue
+        parts = text.split(sep)
+        if len(parts) != 3:
+            return None
+        # `2025-01-30` (ISO) vs `30-01-2025` (GSTN). Only the width of the
+        # first field separates them, and both arrive on this endpoint.
+        if len(parts[0]) == 4:
+            year, month, day = parts
+        else:
+            day, month, year = parts
+        try:
+            day, month, year = int(day), int(month), int(year)
+        except ValueError:
+            return None
+        if year < 100 or not (1 <= month <= 12 and 1 <= day <= 31):
+            return None
+        return f"{year:04d}-{month:02d}-{day:02d}"
+
+    return None
 
 
 def _period_key(period) -> tuple[int, int]:
@@ -597,6 +771,32 @@ def _months_since(period) -> int | None:
         return None
     today = datetime.now(timezone.utc).date()
     return (today.year - year) * 12 + (today.month - month)
+
+
+def _check_fy(fy: str) -> None:
+    """Refuse a malformed financial year before it costs a call.
+
+    GSTN wants ``2024-25``. The spellings people reach for — ``2024-2025``,
+    ``24-25``, ``2024``, ``FY2024-25`` — all come back as the same bare
+    ``{"status_cd": "0"}`` the provider returns for a wrong path or action,
+    with no error object to tell them apart. Catching it here turns an
+    afternoon with FinAGG support into a corrected form field.
+
+    The second half must be the first year plus one: ``2024-26`` is well
+    formed and still not a financial year.
+    """
+    match = FY_RE.match(str(fy or "").strip())
+    if match:
+        start, end = int(match.group(1)), int(match.group(2))
+        if (start + 1) % 100 == end:
+            return
+    raise ValueError(
+        f"'{fy}' is not a financial year GSTN accepts. Use YYYY-YY for the "
+        f"April-to-March year, with the second half one greater than the "
+        f"first — for example {_current_fy()}. Note the provider answers a "
+        f"malformed year with the same empty body it uses for a wrong "
+        f"endpoint, so this is refused here rather than sent."
+    )
 
 
 def _current_fy(today: date | None = None) -> str:
