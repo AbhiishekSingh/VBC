@@ -116,6 +116,43 @@ class TestFormatting:
     def test_indian_money_scales(self, rupees, expected):
         assert F.crore(rupees) == expected
 
+    @pytest.mark.parametrize("value,expected", [
+        ("062024", "Jun 2024"),
+        ("122024", "Dec 2024"),
+        ("032025", "Mar 2025"),
+        ("012024", "Jan 2024"),
+        (None, None),
+        ("", None),
+    ])
+    def test_a_gst_tax_period_is_rendered_as_a_month(self, value, expected):
+        """THE REGRESSION. GSTN sends `ret_prd` as MMYYYY and it reached a
+        client's report exactly like that — a column of `062024`."""
+        assert F.tax_period(value) == expected
+
+    def test_the_month_is_named_not_numbered(self):
+        """`06/2024` is ambiguous to a day-first reader, which is everyone
+        this report is written for, and it matches nothing else on the
+        page. `human_date` already names months; this agrees with it."""
+        assert F.tax_period("062024") == "Jun 2024"
+        assert "/" not in F.tax_period("062024")
+
+    @pytest.mark.parametrize("value", ["2024", "6-2024", "132024", "abcdef",
+                                       "002024", "0620241"])
+    def test_anything_that_is_not_mmyyyy_passes_through_untouched(self, value):
+        """Same rule as `human_date`: when the provider changes shape, show
+        the reader what actually arrived rather than a blank or a guess."""
+        assert F.tax_period(value) == value
+
+    def test_formatting_does_not_decide_the_order(self):
+        """`032025` sorts before `122024` as text and after it in time. The
+        provider sorts on (year, month) before this ever runs — pinned here
+        because formatting the column is exactly when someone is tempted to
+        sort the display strings instead."""
+        periods = ["062024", "092024", "122024", "032025"]
+        assert [F.tax_period(p) for p in periods] == [
+            "Jun 2024", "Sep 2024", "Dec 2024", "Mar 2025"
+        ]
+
     def test_paisa_and_crore_are_different_functions_on_purpose(self):
         """Confusing the two is a factor-of-100 error in a money figure on a
         report, so they are named so that it cannot happen silently."""

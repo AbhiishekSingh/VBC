@@ -141,6 +141,35 @@ def human_date(value: Any) -> str | None:
     return f"{d.day:02d} {_MONTHS[d.month - 1]} {d.year}"
 
 
+def tax_period(value: Any) -> str | None:
+    """GSTN's ``ret_prd`` → a month a reader recognises: ``062024`` → ``Jun 2024``.
+
+    GSTN sends the tax period as MMYYYY with no separator, and it reached
+    the report exactly like that — a column of ``062024``, ``092024``,
+    ``122024`` for a client to decode in their head.
+
+    Rendered as ``Jun 2024`` rather than ``06/2024`` on purpose. A slashed
+    pair of numbers reads as a date to some people and is ambiguous to the
+    rest: ``06/2024`` invites "6 April?" from anyone used to day-first,
+    which is everyone this report is written for. A named month cannot be
+    misread, and it matches `human_date` above, so the two date-ish columns
+    on the same table speak the same language.
+
+    Anything that is not six digits passes through untouched, for the same
+    reason `human_date` does: a provider that changes shape should show the
+    reader what it actually sent, not a blank or a guess.
+    """
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    if len(text) != 6 or not text.isdigit():
+        return text
+    month, year = int(text[:2]), int(text[2:])
+    if not 1 <= month <= 12:
+        return text
+    return f"{_MONTHS[month - 1]} {year}"
+
+
 def crore(rupees: Any) -> str | None:
     """Rupees → ``₹7.69 Cr``. For MCA capital and charge amounts.
 

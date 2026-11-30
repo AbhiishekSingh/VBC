@@ -1667,7 +1667,7 @@ def gst_returns(data: dict) -> dict:
             F.stat("Financial year", data.get("financial_year")),
         ],
         fields=[
-            F.field("Latest period", data.get("latest_period")),
+            F.field("Latest period", F.tax_period(data.get("latest_period"))),
             F.field("Latest filed on", F.human_date(data.get("latest_filed_on")),
                     format="date"),
             F.field("Return types", ", ".join(data.get("return_types") or [])),
@@ -1682,7 +1682,11 @@ def gst_returns(data: dict) -> dict:
             ],
             [
                 {
-                    "period": r.get("period"),
+                    # MMYYYY as GSTN sends it is not a thing to put on a
+                    # client's report. `032025` also sorts before `122024`
+                    # as text, so anyone eyeballing the raw column reads
+                    # the compliance gap wrong as well as slowly.
+                    "period": F.tax_period(r.get("period")),
                     "type": r.get("return_type"),
                     "filed": F.human_date(r.get("filed_on")),
                     "status": r.get("status"),

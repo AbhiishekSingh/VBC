@@ -53,6 +53,7 @@ from app.domain.validation import detect_id_type, split_subjects
 from app.domain.facts import crore as _crore
 from app.domain.facts import paisa as _paisa
 from app.domain.facts import human_date as _human_date
+from app.domain.facts import tax_period as _tax_period
 from app.domain.types import CheckStatus
 from app.providers import archive as archive_mod
 from app.providers import factsets
@@ -1986,8 +1987,10 @@ class CheckRunner:
                 status = CheckStatus.PASS
                 value = f"{data['filing_count']} returns filed"
             detail = (
-                f"Latest {data['latest_period'] or '—'} filed "
-                f"{data['latest_filed_on'] or '—'} · "
+                # Both of these reached the report raw: `Latest 032025
+                # filed 2025-04-15`. MMYYYY and ISO are storage formats.
+                f"Latest {_tax_period(data['latest_period']) or '—'} filed "
+                f"{_human_date(data['latest_filed_on']) or '—'} · "
                 f"types {', '.join(data['return_types']) or '—'}"
             )
             if data.get("fell_back_to_prior_fy"):
