@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { api } from '@/api'
-import { Callout, Card, Field } from '@/components/ui'
+import { Callout, Card, Field, InfoButton } from '@/components/ui'
 import { errorMessage, errorTitle } from '@/api/http'
 import { useToast } from '@/hooks/useToast'
 import { DEFAULT_POLICY, applyPolicy, scoreRisk, scoreScan } from '@/scoring'
@@ -85,7 +85,16 @@ export default function Decision({ vendor, setVendor, setPrimary }: PageProps) {
       <div className="stack">
         <div>
           <div className="kicker">Step 9 · Decided</div>
-          <h2 className="page-h">Decision recorded</h2>
+          <h2 className="page-h">
+            Decision recorded
+            <InfoButton title="Decision recorded" label="About this record">
+              <p>
+                The decision, not the score, is what this platform holds as the
+                outcome. It is in the audit trail with the analyst's name against it
+                and cannot be edited — a change is recorded as a new entry.
+              </p>
+            </InfoButton>
+          </h2>
         </div>
         <Card>
           <div className="stack-sm">
@@ -100,11 +109,6 @@ export default function Decision({ vendor, setVendor, setPrimary }: PageProps) {
             <p>{vendor.decisionRemarks}</p>
           </div>
         </Card>
-        <Callout kind="info" title="This is the binding record">
-          The decision above, not the score, is what this platform holds as the outcome. It is in
-          the audit trail with the analyst's name against it and cannot be edited — a change would
-          be recorded as a new entry.
-        </Callout>
       </div>
     )
   }
@@ -114,10 +118,7 @@ export default function Decision({ vendor, setVendor, setPrimary }: PageProps) {
       <div>
         <div className="kicker">Step 9 · The decision layer</div>
         <h2 className="page-h">Record the decision</h2>
-        <p className="page-sub">
-          The system has gathered, scored, drafted and flagged. What it will not do is decide. That
-          is recorded here, by name, with reasons.
-        </p>
+        <p className="page-sub">Recorded by name, with reasons.</p>
       </div>
 
       {saveError != null && (

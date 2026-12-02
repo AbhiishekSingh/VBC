@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '@/api'
-import { Callout, Card, LoadingBlock, Tile, rupees } from '@/components/ui'
+import { Card, InfoButton, LoadingBlock, Tile, rupees } from '@/components/ui'
 import { COMPANY_UNLOCK_PAISA } from '@/catalog/generated'
 
 type Row = { group: string; item: string; unit: string; source: string }
@@ -38,11 +38,22 @@ export default function Costs() {
     <div className="stack">
       <div>
         <div className="kicker">Governance</div>
-        <h2 className="page-h">API cost reference</h2>
-        <p className="page-sub">
-          Unit prices with the derivation for each, taken from the providers' own usage endpoints
-          rather than their published rate cards.
-        </p>
+        <h2 className="page-h">
+          API cost reference
+          <InfoButton title="API cost reference" label="About these prices">
+            <p>
+              Unit prices with the derivation for each, taken from the providers' own
+              usage endpoints rather than their published rate cards.
+            </p>
+            <p>
+              <strong>Unlocks, not call volume, are what costs money.</strong> In the
+              sample usage data three company unlocks cost more than 1,925 filing
+              downloads. The free GET on the unlock path always runs first, so an
+              unlock is never bought for a company that already has one.
+            </p>
+          </InfoButton>
+        </h2>
+        <p className="page-sub">Unit prices, read from the providers' usage endpoints.</p>
       </div>
 
       <div className="grid-3">
@@ -51,11 +62,6 @@ export default function Costs() {
         <Tile n={rupees(COMPANY_UNLOCK_PAISA)} label="Company unlock" note="The cost driver — watch these" tone="warn" />
       </div>
 
-      <Callout kind="warn" title="Unlocks, not call volume, are what costs money">
-        In the sample usage data three company unlocks cost more than 1,925 filing downloads. The
-        free GET on the unlock path always runs first, so an unlock is never bought for a company
-        that already has one.
-      </Callout>
 
       {loading && (
         <Card title="Loading the price list" tight>

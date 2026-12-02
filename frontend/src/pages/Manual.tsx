@@ -17,7 +17,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '@/api'
 import { CURRENT_ANALYST } from '@/api/mock'
 import { FIELD_CATEGORIES, MANUAL_TEMPLATES, SCAN_PARAMETERS } from '@/catalog/generated'
-import { Callout, Card, Field } from '@/components/ui'
+import { Card, Field, InfoButton } from '@/components/ui'
 import { useToast } from '@/hooks/useToast'
 import type { PageProps } from '@/App'
 import type { FieldTypeName } from '@/types/domain'
@@ -113,19 +113,24 @@ export default function Manual({ vendor, setVendor, setPrimary }: PageProps) {
     <div className="stack">
       <div>
         <div className="kicker">Step 4 · Analyst-stated</div>
-        <h2 className="page-h">Manual entries</h2>
-        <p className="page-sub">
-          Everything no configured API can answer. Some of these fields write directly into the
-          SCAN score — with GST unconfigured, a hand-checked suspension is the only way that fact
-          reaches this system at all.
-        </p>
+        <h2 className="page-h">
+          Manual entries
+          <InfoButton title="Manual entries" label="About manual entries">
+            <p>
+              Everything no configured API can answer. Some of these fields write
+              directly into the SCAN score — with GST unconfigured, a hand-checked
+              suspension is the only way that fact reaches this system at all.
+            </p>
+            <p>
+              <strong>These are statements, not evidence.</strong> Every entry is
+              stamped with who recorded it and when, and appears in the report in its
+              own block, clearly separated from anything a source returned. None of it
+              has been independently confirmed.
+            </p>
+          </InfoButton>
+        </h2>
+        <p className="page-sub">Facts no API can answer, recorded by an analyst.</p>
       </div>
-
-      <Callout kind="info" title="These are statements, not evidence">
-        Every entry below is stamped with who recorded it and when, and appears in the report in
-        its own block, clearly separated from anything a source returned. None of it has been
-        independently confirmed.
-      </Callout>
 
       <div className="grid-2">
         <Card title="From the field library" subtitle="Standard questions, asked of every vendor">

@@ -15,7 +15,7 @@
 // import { useNavigate } from 'react-router-dom'
 
 // import { CHECKS, MANUAL_TEMPLATES } from '@/catalog/generated'
-// import { Callout, EmptyState } from '@/components/ui'
+// import { EmptyState } from '@/components/ui'
 // import { DEFAULT_POLICY, applyPolicy, scoreRisk, scoreScan, scoreSurveillance } from '@/scoring'
 // import { publicDetail } from '@/lib/publicText'
 // import { downloadBlob } from '@/lib/download'
@@ -535,7 +535,7 @@ import { useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { CHECKS, MANUAL_TEMPLATES } from '@/catalog/generated'
-import { Callout, EmptyState } from '@/components/ui'
+import { EmptyState } from '@/components/ui'
 import { DEFAULT_POLICY, applyPolicy, scoreRisk, scoreScan, scoreSurveillance } from '@/scoring'
 import { publicDetail } from '@/lib/publicText'
 import { downloadBlob } from '@/lib/download'
@@ -964,12 +964,6 @@ export default function Report({ vendor, setPrimary }: PageProps) {
         </p>
       </div>
 
-      <div className="no-print">
-        <Callout kind="info" title="Recommendation only">
-          This document recommends; it does not decide. The binding approve or reject is recorded by
-          a named analyst on the next screen, with reasons.
-        </Callout>
-      </div>
 
       {/*
         THE DOCUMENT.

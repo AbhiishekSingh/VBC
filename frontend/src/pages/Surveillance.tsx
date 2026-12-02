@@ -87,10 +87,7 @@ export default function Surveillance({ vendor, setVendor, setPrimary }: PageProp
       <div>
         <div className="kicker">Step 5 · Field work</div>
         <h2 className="page-h">Site surveillance</h2>
-        <p className="page-sub">
-          Recorded by whoever visited the premises. The result writes SCAN parameter A2, which sits
-          in the 0.60 Assessment pillar — the heaviest weighting in the framework.
-        </p>
+        <p className="page-sub">Recorded by whoever visited the premises.</p>
       </div>
 
       {!filed && score.applicable === 0 && (

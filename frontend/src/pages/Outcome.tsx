@@ -56,10 +56,7 @@ export default function Outcome() {
       <div>
         <div className="kicker">Governance</div>
         <h2 className="page-h">Outcome sheet</h2>
-        <p className="page-sub">
-          The workbook Outcome tab, computed live from current data. Pillar subtotals are shown so
-          the arithmetic can be checked by hand against the original.
-        </p>
+        <p className="page-sub">The workbook Outcome tab, computed live.</p>
       </div>
 
       <Card

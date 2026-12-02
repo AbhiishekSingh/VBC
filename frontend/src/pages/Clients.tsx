@@ -56,8 +56,7 @@ export default function Clients() {
         <div className="kicker">Clients</div>
         <h2 className="page-h">Who we audit for</h2>
         <p className="page-sub">
-          Every vendor belongs to one client. The same company can be a vendor for
-          more than one client — each gets its own assessment.
+          Every vendor belongs to one client; the same company can belong to several.
         </p>
       </div>
 

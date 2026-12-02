@@ -154,10 +154,7 @@ export default function Scan({ vendor, setVendor, setPrimary }: PageProps) {
             </p>
           </InfoButton>
         </div>
-        <p className="page-sub">
-          Eighteen parameters across four weighted pillars. Two Yellows make one Green; anything
-          Not Applicable leaves both sides of the calculation, so the bar moves with coverage.
-        </p>
+        <p className="page-sub">Eighteen parameters across four weighted pillars.</p>
       </div>
 
       {/* These four are the ROLL-UP, and they are what a client reads

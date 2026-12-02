@@ -62,10 +62,7 @@ export default function Audit() {
       <div>
         <div className="kicker">Governance</div>
         <h2 className="page-h">Audit trail</h2>
-        <p className="page-sub">
-          Every system and human action, append-only. Entries are never edited or removed — a
-          correction is recorded as a new entry above the original.
-        </p>
+        <p className="page-sub">Every system and human action, append-only.</p>
       </div>
 
       <Card

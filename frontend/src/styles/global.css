@@ -1636,6 +1636,16 @@ input[type='checkbox']:disabled { cursor: not-allowed; }
 .info-btn:hover { color: var(--ink-1); border-color: var(--ink-4); }
 .info-btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
+/* In a page heading the glyph must not inherit the heading's size, and
+   must not sit on the text baseline — it is an aside, not a word. The
+   long explanations that used to run under every page title now live
+   behind these. */
+.page-h .info-btn {
+  margin-inline-start: var(--space-2);
+  vertical-align: middle;
+  font-size: var(--step--2);
+}
+
 .info-dialog {
   width: min(560px, calc(100vw - var(--space-5) * 2));
   padding: 0; border: 1px solid var(--line);

@@ -65,10 +65,7 @@ export default function Risk({ vendor, setPrimary }: PageProps) {
       <div>
         <div className="kicker">Step 7 · Scoring</div>
         <h2 className="page-h">Risk score</h2>
-        <p className="page-sub">
-          A transparent point ledger running alongside SCAN, starting from a neutral 50. Every rule
-          names the check it reads and reports why it did or did not participate.
-        </p>
+        <p className="page-sub">A point ledger alongside SCAN, starting at a neutral 50.</p>
       </div>
 
       <div className="grid-4">
