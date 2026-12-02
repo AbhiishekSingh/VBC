@@ -414,3 +414,130 @@ class TestAnEmptyCauseListDoesNotReadAsNoHearings:
     def test_it_points_at_the_check_that_does_answer_the_question(self):
         note = self._note()
         assert "Upcoming hearings" in note and "CNR" in note
+
+
+# =====================================================================
+# Upcoming hearings — the table that was always empty
+# =====================================================================
+
+HEARINGS = {
+    "checked": 50,
+    "listed_count": 2,
+    "rows": [
+        {"cnr": "JAGMADA000000000", "nextListing": None, "hasCauselist": False},
+    ],
+    "listed": [
+        {"cnr": "MHMM190000012019", "hasCauselist": True, "nextListing": {
+            "cnr": "MHMM190000012019", "date": "2026-12-29",
+            "judge": ["SHRI Y. P. EXAMPLE"],
+            "party": "EXEMPLAR TECHNOLOGIES PRIVATE LIMITED Vs. VERONA EXAMPLE",
+            "state": "MH", "district": "Mumbai CMM Courts", "listType": "CRIMINAL",
+            "advocates": ["K S EXAMPLE AND ASSOCIATES"],
+            "courtName": "Judicial Magistrate (First Class), 48th Court",
+            "listingNo": 125, "caseNumber": ["Misc. case/483/2019"],
+            "listingFor": "KEEP FOR CONSIDERATION",
+            "petitioners": ["EXEMPLAR TECHNOLOGIES PRIVATE LIMITED"],
+            "respondents": ["VERONA EXAMPLE"]}},
+        {"cnr": "KABC0C0000012024", "hasCauselist": True, "nextListing": {
+            "cnr": "KABC0C0000012024", "date": "2026-12-08",
+            "judge": ["Sri EXAMPLE Chatni"],
+            "party": "A COMPLAINANT Vs. GEDDIT EXAMPLE PRIVATE LIMITED",
+            "state": "KA", "district": "BENGALURU", "listType": "CIVIL",
+            "advocates": [], "courtName": "XXIX ADDL CJM",
+            "listingNo": 110, "caseNumber": ["P.C.R./58336/2024"],
+            "listingFor": None,
+            "petitioners": ["A COMPLAINANT"],
+            "respondents": ["GEDDIT EXAMPLE PRIVATE LIMITED"]}},
+    ],
+}
+
+
+class TestUpcomingHearingsReadsTheRightKey:
+    """THE WORST KIND OF DEFECT IN THIS CODEBASE.
+
+    The factset read `data["results"]`. The adapter has only ever
+    returned `rows` and `listed`. So the table was ALWAYS empty and
+    always rendered "None of the matched cases are currently listed" —
+    on a live run that printed that sentence while three criminal
+    listings sat in the payload.
+
+    Nothing raised, nothing was flagged, the suite was green. A table
+    that reads the wrong key renders as an empty table, and an empty
+    table on this check reads as a clean finding.
+    """
+
+    @staticmethod
+    def _facts():
+        return fx.hearings(HEARINGS)
+
+    def test_the_rows_are_not_empty(self):
+        assert self._facts()["table"]["rows"]
+
+    def test_every_listed_case_is_a_row(self):
+        assert len(self._facts()["table"]["rows"]) == len(HEARINGS["listed"])
+
+    def test_an_old_payload_shape_is_not_resurrected(self):
+        """`results` never existed. If someone 'restores' it as a
+        fallback, this fails rather than the screen quietly emptying.
+
+        Checked against the compiled constants rather than the source,
+        because the docstring explaining the defect names the key."""
+        consts = [c for c in fx.hearings.__code__.co_consts
+                  if isinstance(c, str)][1:]
+        assert "results" not in consts
+        assert "rows" in consts and "listed" in consts
+
+    def test_the_fields_come_out_of_nextListing(self):
+        """Every one of them is nested. Read off the row they are all
+        None, which is how a column of blanks happens."""
+        row = next(r for r in self._facts()["table"]["rows"]
+                   if r["cnr"] == "MHMM190000012019")
+        assert row["judge"] == "SHRI Y. P. EXAMPLE"
+        assert row["court"] == "Judicial Magistrate (First Class), 48th Court"
+        assert row["case_no"] == "Misc. case/483/2019"
+        assert row["item"] == 125
+        assert row["listed_for"] == "KEEP FOR CONSIDERATION"
+        assert row["advocates"] == "K S EXAMPLE AND ASSOCIATES"
+        assert row["place"] == "Mumbai CMM Courts, MH"
+
+    def test_soonest_first(self):
+        """These are UPCOMING dates. Newest-first would bury next
+        week's hearing under one in March."""
+        dates = [r["date"] for r in self._facts()["table"]["rows"]]
+        assert dates == ["08 Dec 2026", "29 Dec 2026"]
+
+    def test_the_parties_are_shown(self):
+        """These CNRs come from a fuzzy name search, so a listing may
+        belong to a company that merely resembles the vendor. The party
+        column is the only way to see that at a glance."""
+        parties = [r["party"] for r in self._facts()["table"]["rows"]]
+        assert any("EXEMPLAR TECHNOLOGIES" in p for p in parties)
+
+    def test_a_criminal_listing_is_flagged(self):
+        facts = self._facts()
+        labels = " ".join(f["label"] for f in facts["flags"])
+        assert "criminal listing" in labels
+
+    def test_the_criminal_flag_does_not_say_who_is_accused(self):
+        facts = self._facts()
+        detail = " ".join(f["detail"] for f in facts["flags"])
+        assert "may be the complainant" in detail
+
+    def test_only_the_criminal_one_is_counted(self):
+        stats = {s["label"]: s["value"] for s in self._facts()["stats"]}
+        assert stats["Criminal"] == "1"
+        assert stats["Listed for hearing"] == "2"
+        assert stats["Cases checked"] == "50"
+
+    def test_the_reader_is_told_to_check_the_parties(self):
+        detail = " ".join(f["detail"] for f in self._facts()["flags"])
+        assert "matches names" in detail
+
+    def test_an_empty_result_explains_the_publishing_window(self):
+        """Nothing listed is the ORDINARY answer — courts publish cause
+        lists a few days ahead — and must not read as "no hearings"."""
+        facts = fx.hearings({"rows": [], "listed": [], "listed_count": 0,
+                             "checked": 50})
+        note = facts["table"]["emptyNote"]
+        assert "few days ahead" in note
+        assert "50 cases checked" in note

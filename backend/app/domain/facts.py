@@ -126,7 +126,15 @@ from typing import Any, Iterable, Literal
 #: Also added: the stage of the case (`case_status` reads PENDING where
 #: `stageOfCase` reads ADJOURN), the last hearing date, the bench, the
 #: advocates, and counts of linked cases, caveats and notices.
-PARSER_VERSION = "7"
+#: "8" — 2 Dec 2026. Upcoming hearings read `data["results"]`, a key the
+#: adapter has never returned, so its table was ALWAYS empty and always
+#: said "None of the matched cases are currently listed." On a live run
+#: that sentence printed while three criminal listings sat in the
+#: payload. Every field it then tried to read is nested inside
+#: `nextListing`, so even against the right key it would have produced a
+#: column of blanks. Parties, case number, court, judge, listing item,
+#: advocates and list type now all appear.
+PARSER_VERSION = "8"
 
 Shape = Literal["detail", "summary", "table", "document", "reference", "none"]
 

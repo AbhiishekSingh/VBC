@@ -667,4 +667,4 @@ def test_the_parser_version_was_bumped():
     has stays wrong."""
     from app.domain.facts import PARSER_VERSION
 
-    assert int(PARSER_VERSION) >= 7
+    assert int(PARSER_VERSION) >= 8

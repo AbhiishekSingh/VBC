@@ -2454,32 +2454,120 @@ def _case_order_documents(data: dict) -> list[dict] | None:
 
 
 def hearings(data: dict) -> dict:
-    rows = data.get("results") or data.get("items") or []
+    """Which of the matched cases are listed for hearing, and when.
+
+    TWO DEFECTS, BOTH FIXED 2026-12-02, AND THE FIRST IS THE WORSE.
+
+    This read ``data["results"]``. The adapter returns ``rows`` and
+    ``listed`` — there has never been a ``results`` key — so the table
+    was ALWAYS empty and always rendered "None of the matched cases are
+    currently listed." On the live run that sentence sat on the screen
+    while three criminal listings sat in the payload.
+
+    A table that reads the wrong key renders as an empty table, which
+    here reads as a clean finding. Nothing failed, nothing was flagged
+    and the suite was green.
+
+    Second: every field it then tried to read — ``hearing_date``,
+    ``purpose``, ``court_name`` — is nested inside ``nextListing``, not
+    on the row. So even against the right key it would have produced a
+    column of blanks.
+    """
+    all_rows = [r for r in (data.get("rows") or []) if isinstance(r, dict)]
+    listed_rows = [r for r in (data.get("listed") or all_rows)
+                   if isinstance(r, dict) and r.get("nextListing")]
+
+    flat = []
+    for row in listed_rows:
+        listing = row.get("nextListing") or {}
+        flat.append({
+            # Sorted on below, so the ISO value is kept here and
+            # formatted at the end — sorting "08 Dec 2026" as text puts
+            # April before December.
+            "date": listing.get("date"),
+            "cnr": row.get("cnr") or listing.get("cnr"),
+            "case_no": ", ".join(str(c) for c in (listing.get("caseNumber") or []))
+            or listing.get("internalCaseNo"),
+            "party": listing.get("party") or " v ".join(p for p in (
+                ", ".join(listing.get("petitioners") or []) or None,
+                ", ".join(listing.get("respondents") or []) or None,
+            ) if p),
+            "type": listing.get("listType"),
+            "court": listing.get("courtName") or listing.get("court"),
+            "place": ", ".join(p for p in (listing.get("district"),
+                                           listing.get("state")) if p) or None,
+            "judge": ", ".join(str(j) for j in (listing.get("judge") or [])) or None,
+            "item": listing.get("listingNo"),
+            "listed_for": listing.get("listingFor"),
+            "advocates": ", ".join(str(a) for a in (listing.get("advocates") or []))
+            or None,
+        })
+    # Soonest first. These are UPCOMING dates — the one next week matters
+    # more than the one in March, and the opposite order buries it.
+    flat.sort(key=lambda r: str(r.get("date") or "9999"))
+    for r in flat:
+        r["date"] = F.human_date(r["date"])
+
     listed = data.get("listed_count")
+    flags = []
+
+    criminal = [r for r in flat if str(r.get("type") or "").upper() == "CRIMINAL"]
+    if criminal:
+        # Same reasoning as the cause-list check: a criminal listing is
+        # worth separating out, and says NOTHING about who is accused.
+        flags.append(F.flag(
+            "warn", F.plural(len(criminal), "criminal listing"),
+            # `date` is already rendered by the loop above.
+            ", ".join(f"{c['case_no'] or c['cnr']} on {c['date']}"
+                      for c in criminal[:4])
+            + ". Listed as CRIMINAL by the court, which does not say who is "
+              "accused — the vendor may be the complainant. Read the parties "
+              "before this counts either way.",
+        ))
+
+    if flat:
+        # THE PARTIES ARE THE POINT. These CNRs come from a fuzzy name
+        # search, so a listing here may belong to a company that merely
+        # resembles the vendor. The column is there to be read.
+        flags.append(F.flag(
+            "info", "Check the parties on each listing",
+            "These cases come from the court search, which matches names "
+            "loosely. A listing against a similarly-named company is not "
+            "this vendor's hearing — confirm the party before it counts.",
+        ))
+
     return F.build(
         F.SUMMARY,
         stats=[
-            F.stat("Checked", data.get("checked")),
+            F.stat("Cases checked", data.get("checked")),
             F.stat("Listed for hearing", listed, tone="warn" if listed else "good"),
+            F.stat("Criminal", len(criminal), tone="bad" if criminal else "good"),
         ],
         rows=F.table(
             [
-                F.column("cnr", "CNR", format="id"),
-                F.column("date", "Next date", format="date"),
-                F.column("purpose", "Purpose"),
+                F.column("date", "Listed on", format="date"),
+                F.column("case_no", "Case no", format="id"),
+                F.column("party", "Parties"),
+                F.column("type", "Type"),
                 F.column("court", "Court"),
+                F.column("place", "Where"),
+                F.column("judge", "Before"),
+                F.column("listed_for", "Listed for"),
+                F.column("item", "Item", align="right", format="count"),
+                F.column("advocates", "Advocates"),
+                F.column("cnr", "CNR", format="id"),
             ],
-            [
-                {
-                    "cnr": r.get("cnr"),
-                    "date": F.human_date(r.get("hearing_date") or r.get("date")),
-                    "purpose": r.get("purpose"),
-                    "court": r.get("court_name") or r.get("court"),
-                }
-                for r in rows if isinstance(r, dict)
-            ],
-            empty_note="None of the matched cases are currently listed.",
+            flat,
+            total=listed,
+            empty_note=(
+                f"None of the {data.get('checked') or 0} cases checked has a "
+                f"published listing. Courts publish cause lists only a few "
+                f"days ahead, so a hearing set further out will not appear "
+                f"here yet — the next hearing date on each case detail is "
+                f"the longer view."
+            ),
         ),
+        flags=flags,
     )
 
 
