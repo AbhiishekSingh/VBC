@@ -417,6 +417,22 @@ def _iso(value: Any) -> date | None:
 # MCA · FileSure
 # =====================================================================
 
+def _address(*parts: Any) -> str | None:
+    """Join address parts without doubling the separators MCA already sends.
+
+    Registered address line 2 on the live Zepto record is "Saki Vihar
+    Road, Andheri East," — trailing comma included. Joined naively that
+    renders "Andheri East,, Mumbai", which looks like our defect rather
+    than their data entry.
+    """
+    cleaned = []
+    for part in parts:
+        text = str(part or "").strip().strip(",").strip()
+        if text and text.lower() not in {"na", "n/a", "-"}:
+            cleaned.append(text)
+    return ", ".join(cleaned) or None
+
+
 def master(parsed: dict, *, subject: str | None = None) -> dict:
     """Company master — the spine of the whole dossier."""
     status = str(parsed.get("status") or "")
@@ -448,45 +464,136 @@ def master(parsed: dict, *, subject: str | None = None) -> dict:
     # standing — a renamed company, a changed CIN, a disqualified
     # director — keep their tone, because those are findings.
 
+    # CIRP IS A FINDING, NOT A FIELD. A company in the corporate
+    # insolvency resolution process is a materially different
+    # counterparty, and MCA tells us in `statusUnderCIRP` — a field this
+    # adapter did not read at all until 2 Dec 2026.
+    if parsed.get("cirp_status"):
+        flags.append(F.flag(
+            "bad", "Under insolvency proceedings",
+            f"MCA reports this company's status under CIRP as "
+            f"{parsed['cirp_status']}. The corporate insolvency resolution "
+            f"process displaces the board with a resolution professional; "
+            f"who can bind this company is a question for counsel before "
+            f"any contract is signed.",
+        ))
+
+    fields = [
+        F.field("Status", status, tone="good" if status.lower() == "active" else "warn"),
+        F.field("Status last changed", F.human_date(parsed.get("status_changed_on")),
+                format="date"),
+        F.field("CIN", parsed.get("cin"), format="id"),
+        F.field("Registered name", parsed.get("company")),
+        F.field("Registration number", parsed.get("registration_number"), format="id"),
+        F.field("Class", parsed.get("class_of_company")),
+        F.field("Company type", parsed.get("company_type")),
+        F.field("Category", parsed.get("company_category")),
+        F.field("Sub-category", parsed.get("company_sub_category")),
+        F.field("Origin", parsed.get("company_origin"),
+                note="Whether MCA records the company as Indian or foreign."),
+        F.field("Listed", _yn(parsed.get("listed")),
+                note="Whether the company's shares are listed on a "
+                     "recognised stock exchange."),
+        F.field("Small company", _yn(parsed.get("small_company")),
+                note="A Companies Act classification based on capital and "
+                     "turnover. It carries lighter filing obligations, so "
+                     "fewer filings is not itself a compliance gap."),
+        F.field("Incorporated", F.human_date(parsed.get("incorporated_on")), format="date"),
+        F.field("Paid-up capital", F.crore(parsed.get("paidup_capital")), format="money"),
+        F.field("Subscribed capital", F.crore(parsed.get("subscribed_capital")),
+                format="money"),
+        F.field("Authorised capital", F.crore(parsed.get("authorised_capital")),
+                format="money"),
+        F.field("Last AGM", F.human_date(parsed.get("last_agm_on")), format="date"),
+        F.field("Balance sheet date", F.human_date(parsed.get("balance_sheet_on")),
+                format="date"),
+        F.field("Directors on record", parsed.get("director_count"), format="count",
+                note="MCA's own count. The Directors check lists everyone "
+                     "named in the same payload, which can differ — company "
+                     "secretaries and officers appear there and are not "
+                     "board seats."),
+        F.field("Principal activity", parsed.get("nic_division")),
+        # The fine-grained NIC line. "Other non-specialised wholesale trade
+        # n.e.c." is a usable description of what a company does;
+        # "WHOLESALETRADE,EXCEPTOFMOTORVEHICLESANDMOTORCYCLES" is a division
+        # heading with the spaces stripped out.
+        F.field("NIC activity", " · ".join(str(p) for p in (
+            parsed.get("nic_code"), parsed.get("nic_activity"),
+        ) if p) or None),
+        F.field("Registrar", parsed.get("roc")),
+        F.field("Registered address", _address(
+            parsed.get("registered_address"),
+            parsed.get("registered_address_2"),
+            parsed.get("registered_city"),
+            # MCA repeats the city as the district on most urban records.
+            # Printing "Mumbai, Mumbai" looks like a bug in our code.
+            parsed.get("registered_district")
+            if parsed.get("registered_district") != parsed.get("registered_city")
+            else None,
+            parsed.get("registered_state"),
+            parsed.get("registered_pincode"),
+        )),
+    ]
+
+    # Shown only when MCA actually reports them. A holding company CIN is
+    # blank on most records, and partner counts are LLP fields that read
+    # as a flat 0 on every company — three "not returned" rows on every
+    # dossier is how a reader learns to stop reading the field list.
+    if parsed.get("holding_company_cin"):
+        fields.append(F.field("Holding company CIN",
+                              parsed["holding_company_cin"], format="id"))
+    if parsed.get("amalgamated_on"):
+        fields.append(F.field("Amalgamated",
+                              F.human_date(parsed["amalgamated_on"]), format="date"))
+    if parsed.get("partner_count") or parsed.get("designated_partner_count"):
+        fields.append(F.field("Partners", parsed.get("partner_count"), format="count"))
+        fields.append(F.field("Designated partners",
+                              parsed.get("designated_partner_count"), format="count"))
+    if parsed.get("cirp_status"):
+        fields.append(F.field("Status under CIRP", parsed["cirp_status"], tone="bad"))
+
+    # Last, and always present: how old the answer is belongs with the
+    # answer. None renders as unknown, never as fresh. No tone — see the
+    # note above: the age of our source's copy is not an accusation
+    # against the vendor.
+    fields.append(F.field(
+        "Source record refreshed",
+        F.human_date(parsed.get("record_updated_at")),
+        format="date",
+        note="When the provider last refreshed its copy of this company "
+             "from MCA — not when we called it. Everything above, the "
+             "status included, describes the company as at that date.",
+    ))
+
+    # Previous names and CINs, as a table rather than only a flag.
+    #
+    # The flags above say a rename happened. They do not say WHAT the
+    # company used to be called, which is the part a reviewer needs: an
+    # adverse-media or litigation search run against the current name
+    # finds nothing filed under the old one, and they cannot search for a
+    # name the report never shows them.
+    history = [
+        {"what": "Name", "was": h.get("oldName"),
+         "detected": F.human_date(h.get("detectedAt"))}
+        for h in (parsed.get("name_history") or []) if isinstance(h, dict)
+    ] + [
+        {"what": "CIN", "was": h.get("oldCin"),
+         "detected": F.human_date(h.get("detectedAt"))}
+        for h in (parsed.get("cin_history") or []) if isinstance(h, dict)
+    ]
+
     return F.build(
         F.DETAIL,
-        fields=[
-            F.field("Status", status, tone="good" if status.lower() == "active" else "warn"),
-            F.field("CIN", parsed.get("cin"), format="id"),
-            F.field("Registered name", parsed.get("company")),
-            F.field("Class", parsed.get("class_of_company")),
-            F.field("Company type", parsed.get("company_type")),
-            F.field("Listed", _yn(parsed.get("listed")),
-                    note="Whether the company's shares are listed on a "
-                         "recognised stock exchange."),
-            F.field("Incorporated", F.human_date(parsed.get("incorporated_on")), format="date"),
-            F.field("Paid-up capital", F.crore(parsed.get("paidup_capital")), format="money"),
-            F.field("Authorised capital", F.crore(parsed.get("authorised_capital")),
-                    format="money"),
-            F.field("Last AGM", F.human_date(parsed.get("last_agm_on")), format="date"),
-            F.field("Balance sheet date", F.human_date(parsed.get("balance_sheet_on")),
-                    format="date"),
-            F.field("Directors on record", parsed.get("director_count"), format="count"),
-            F.field("Principal activity", parsed.get("nic_division")),
-            F.field("Registered address", ", ".join(p for p in (
-                parsed.get("registered_address"),
-                parsed.get("registered_city"),
-                parsed.get("registered_state"),
-            ) if p)),
-            # Last, and always present: how old the answer is belongs with
-            # the answer. None renders as unknown, never as fresh.
-            # No tone. See the note above: the age of our source's copy is
-            # not an accusation against the vendor.
-            F.field(
-                "Source record refreshed",
-                F.human_date(parsed.get("record_updated_at")),
-                format="date",
-                note="When the provider last refreshed its copy of this "
-                     "company from MCA — not when we called it. Everything "
-                     "above, the status included, describes the company as "
-                     "at that date.",
-            ),
-        ],
+        fields=fields,
+        rows=F.table(
+            [
+                F.column("what", "Changed"),
+                F.column("was", "Previously"),
+                F.column("detected", "First seen changed", format="date"),
+            ],
+            history,
+            empty_note="No previous name or CIN on record.",
+        ) if history else None,
         flags=flags,
     )
 
@@ -555,12 +662,83 @@ def _approx_age(birth_year: int | None) -> str | None:
     return f"~{age} ({birth_year})"
 
 
-def directors(rows: list[dict]) -> dict:
+#: MCA's own flag for whether a role is a BOARD SEAT or an officer post.
+#: "Y" on Director, Managing Director, Whole-time director, Nominee
+#: Director. "N" on CEO, CFO and Company Secretary — people who appear in
+#: the same list and are not on the board.
+_BOARD_FLAG = "directorFlag"
+
+
+def _role_breakdown(roles: list) -> tuple[list[str], list[str], bool | None]:
+    """Split a person's roles into the ones they hold and the ones they held.
+
+    WHY THIS EXISTS, 2 DEC 2026
+    ---------------------------
+    The table used to print every designation a person ever held in one
+    alphabetical blob, and a single Ceased date taken from whichever role
+    happened to end first. On the live Zepto board that produced rows that
+    contradicted themselves: Aadit Palicha showed "Ceased 22 Dec 2025"
+    while the same row reported him still serving — both true, of two
+    different roles. He stopped being a plain Director and became Managing
+    Director on the same day.
+
+    One role ending is not a person leaving, and a reader cannot tell the
+    two apart from a flattened list.
+    """
+    current: list[str] = []
+    former: list[str] = []
+    board: bool | None = None
+
+    for role in roles or []:
+        if not isinstance(role, dict):
+            continue
+        designation = str(role.get("designation") or "").strip()
+        if not designation:
+            continue
+
+        flag = str(role.get(_BOARD_FLAG) or "").strip().upper()
+        if flag == "Y":
+            # Any CURRENT board role makes this a board seat. A ceased one
+            # does not, which is why this is only set inside the branch
+            # below for roles still held.
+            if not str(role.get("cessationDate") or "").strip():
+                board = True
+            elif board is None:
+                board = False
+        elif flag == "N" and board is None:
+            board = False
+
+        ceased = _role_date(role.get("cessationDate"))
+        if ceased:
+            former.append(f"{designation} (to {ceased})")
+        else:
+            start = _role_date(_first_value(role, _FROM_KEYS))
+            current.append(f"{designation} (from {start})" if start else designation)
+
+    # Dedupe, keeping first appearance: MCA repeats a designation across
+    # entries when only the date changed.
+    def _unique(items: list[str]) -> list[str]:
+        seen, out = set(), []
+        for item in items:
+            if item not in seen:
+                seen.add(item)
+                out.append(item)
+        return out
+
+    return _unique(current), _unique(former), board
+
+
+def directors(rows: list[dict], *, reported_count: Any = None) -> dict:
     """The directors table.
 
     PAN is in the normalised rows and is deliberately NOT carried through.
     This blob is what a client-facing screen reads; the PAN stays in
     ``raw_response`` behind its own grants.
+
+    ``reported_count`` is MCA's own ``number_of_directors`` from the same
+    payload. It is passed in so the two numbers can be compared — they
+    disagree routinely, and the reason is worth stating rather than
+    leaving a client to spot and distrust.
     """
     # `is True` / `is None`, not truthiness. `disqualified` is a tri-state
     # and None means the response did not carry the field — counting those
@@ -589,6 +767,30 @@ def directors(rows: list[dict]) -> dict:
                "column means unreported, not clear."),
         ))
 
+    # MCA's count and this list routinely disagree, because the payload
+    # mixes board seats with officer posts — on the live Zepto record MCA
+    # says 9 directors and names 11 people, the extra two being a company
+    # secretary and a promoter. Unexplained, that gap reads as our parser
+    # losing or inventing people.
+    breakdowns = {
+        str(d.get("din")): _role_breakdown(d.get("roles") or []) for d in rows
+    }
+    board_seats = sum(1 for b in breakdowns.values() if b[2] is True)
+    try:
+        mca_count = int(reported_count) if reported_count is not None else None
+    except (TypeError, ValueError):
+        mca_count = None
+    if mca_count is not None and rows and mca_count != len(rows):
+        flags.append(F.flag(
+            "info", "MCA's director count differs from this list",
+            f"MCA reports {F.plural(mca_count, 'director')} while naming "
+            f"{len(rows)} people in the same response. The list includes "
+            f"officers who are not board members — company secretaries, "
+            f"CEOs and CFOs appear here with MCA's own board flag set to "
+            f"no. The Board seat column says which is which; "
+            f"{board_seats} currently hold one.",
+        ))
+
     if disqualified:
         disq_stat = F.stat("Disqualified", len(disqualified), tone="bad")
     elif unreported:
@@ -602,7 +804,11 @@ def directors(rows: list[dict]) -> dict:
         F.TABLE,
         derived_from="master",
         stats=[
-            F.stat("On the board", len(rows)),
+            # "On the board" was the row count, which is not the board —
+            # it counted the company secretary too. The two numbers are
+            # now separate and both stated.
+            F.stat("People named", len(rows)),
+            F.stat("Hold a board seat", board_seats),
             disq_stat,
             F.stat("Still serving", sum(1 for d in rows if d.get("still_serving"))),
         ],
@@ -611,9 +817,11 @@ def directors(rows: list[dict]) -> dict:
                 F.column("din", "DIN", format="id"),
                 F.column("name", "Name"),
                 F.column("age", "Age"),
-                F.column("designation", "Designation"),
+                F.column("board", "Board seat"),
+                F.column("current", "Current roles"),
+                F.column("former", "Former roles"),
                 F.column("appointed", "Appointed", format="date"),
-                F.column("ceased", "Ceased", format="date"),
+                F.column("standing", "Standing"),
                 F.column("disqualified", "Disqualified"),
                 F.column("others", "Other boards", align="right", format="count"),
             ],
@@ -622,9 +830,19 @@ def directors(rows: list[dict]) -> dict:
                     "din": d.get("din"),
                     "name": d.get("name"),
                     "age": _approx_age(d.get("birth_year")),
-                    "designation": ", ".join(d.get("designations") or []) or None,
+                    "board": F.yes_no(breakdowns[str(d.get("din"))][2]),
+                    "current": "; ".join(breakdowns[str(d.get("din"))][0]) or None,
+                    "former": "; ".join(breakdowns[str(d.get("din"))][1]) or None,
                     "appointed": F.human_date(d.get("appointed_on")),
-                    "ceased": F.human_date(d.get("ceased_on")),
+                    # ONE cell for the question a reader actually has.
+                    # Previously a Ceased date sat next to a Still-serving
+                    # count that disagreed with it, because a person can
+                    # end one role and keep another on the same day.
+                    "standing": (
+                        "Serving" if d.get("still_serving")
+                        else f"Left {F.human_date(d.get('ceased_on'))}"
+                        if d.get("ceased_on") else "Not serving"
+                    ),
                     "disqualified": F.yes_no(d.get("disqualified")),
                     "others": len(d.get("other_companies") or []),
                 }
@@ -1325,10 +1543,16 @@ def whois_current(data: dict) -> dict:
                     or ("redacted" if data.get("masked") else None)),
             F.field("Registrant email", data.get("registrant_email")),
             F.field("Registrant phone", data.get("registrant_phone")),
-            F.field("Registrant location", " · ".join(
-                x for x in (data.get("registrant_city"),
-                            data.get("registrant_state"),
-                            data.get("registrant_country")) if x) or None),
+            # Street included. This read "Mumbai · Maharashtra · India"
+            # under a label promising an address, because the normaliser
+            # never carried `street1` through.
+            F.field("Registrant address", _address(
+                data.get("registrant_street"),
+                data.get("registrant_city"),
+                data.get("registrant_state"),
+                data.get("registrant_postal_code"),
+                data.get("registrant_country"),
+            )),
             F.field("Status", data.get("status")),
             # NOT `domainAvailability`, whose value for a registered
             # domain is the word UNAVAILABLE — which in this product
@@ -1562,6 +1786,37 @@ def timeline(data: dict) -> dict:
     )
 
 
+#: Longest description shown in the table. The archive has no limit and
+#: some uploads carry a whole page of HTML; a cell that tall buries the
+#: rows underneath it. The full text stays in `raw_response`.
+_ARCHIVE_TEXT_MAX = 400
+
+
+def _archive_text(value: Any) -> str | None:
+    """One readable string out of an archive.org field.
+
+    These come back as a string on one row and a LIST on the next — the
+    same field, same response — because the index stores repeated values
+    as arrays. `description` reached the factset as a raw Python list on
+    those rows, which is why it could not simply be passed through.
+    """
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        parts = [str(v).strip() for v in value if str(v or "").strip()]
+        text = " · ".join(parts)
+    else:
+        text = str(value).strip()
+    if not text:
+        return None
+    # Uploaders paste HTML into description fields freely.
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > _ARCHIVE_TEXT_MAX:
+        text = text[:_ARCHIVE_TEXT_MAX].rstrip() + "…"
+    return text or None
+
+
 def mentions(data: dict) -> dict:
     """Loose archive hits. Fuzzy by construction — say so, loudly."""
     docs = data.get("docs") or []
@@ -1579,6 +1834,11 @@ def mentions(data: dict) -> dict:
         rows=F.table(
             [
                 F.column("title", "Title"),
+                # The one column that says what the hit IS. It was not here,
+                # so a reviewer judging relevance — the only thing these rows
+                # are for — had nothing but a title and a slug to judge on,
+                # and the slug is just the title again with hyphens.
+                F.column("description", "Description"),
                 F.column("creator", "Source"),
                 F.column("date", "Date", format="date"),
                 F.column("identifier", "Identifier", format="id"),
@@ -1586,7 +1846,8 @@ def mentions(data: dict) -> dict:
             [
                 {
                     "title": d.get("title"),
-                    "creator": d.get("creator") or d.get("mediatype"),
+                    "description": _archive_text(d.get("description")),
+                    "creator": _archive_text(d.get("creator")) or d.get("mediatype"),
                     "date": F.human_date(d.get("publicdate") or d.get("date")),
                     "identifier": d.get("identifier"),
                 }
@@ -2555,11 +2816,29 @@ def person_footprint(data: dict) -> dict:
                  "it. It feeds no SCAN parameter and no risk rule.",
         ),
     ]
-    other = [str(n.get("name")) for n in (data.get("associated_names") or [])
-             if isinstance(n, dict) and n.get("name")
-             and str(n.get("name")) != str(data.get("verified_name") or "")]
-    if other:
-        fields.append(F.field("Other names seen", ", ".join(sorted(set(other)))))
+    # WITH THE SOURCE'S CONFIDENCE. The names were listed bare, so a
+    # match the source itself rated "medium" sat on the report looking
+    # exactly like one it rated "high" — and on an identity check that
+    # rating is most of what the row means.
+    seen: dict[str, str | None] = {}
+    for n in (data.get("associated_names") or []):
+        if not isinstance(n, dict) or not n.get("name"):
+            continue
+        name = str(n["name"])
+        if name == str(data.get("verified_name") or ""):
+            continue
+        confidence = str(n.get("confidence_score") or "").strip() or None
+        seen.setdefault(name, confidence)
+    if seen:
+        fields.append(F.field(
+            "Other names seen",
+            ", ".join(f"{n} ({c} confidence)" if c else n
+                      for n, c in sorted(seen.items())),
+            note="Names the source associates with this subject, with the "
+                 "source's own confidence rating. The rating is theirs and "
+                 "they do not publish what it means — treat it as a "
+                 "prompt to verify, never as a verification.",
+        ))
 
     flags = list(_unknown_shape(data))
     if unchecked:

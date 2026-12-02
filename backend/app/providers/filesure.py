@@ -670,6 +670,21 @@ def normalise_form_id(value: Any) -> str:
 STALE_RECORD_DAYS = 180
 
 
+def _blank_none(value: Any) -> Any:
+    """``""`` → None, so a field MCA left empty renders as unreported.
+
+    MCA sends an empty string for a field it holds nothing for —
+    ``statusUnderCIRP`` is `""` on a solvent company. Passed through, the
+    facts layer renders `""` as a present-but-blank value, which on a
+    dossier reads as a fact rather than an absence. None renders as "not
+    returned", which is what actually happened.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    return value if text else None
+
+
 def _record_age_days(timestamp: str | None) -> int | None:
     """Whole days between ``timestamp`` and now, or None if unparseable."""
     if not timestamp:
@@ -752,8 +767,53 @@ def normalise_master(data: dict, meta: dict | None = None) -> dict:
         ),
         "active_compliance": company.get("activeCompliance"),
         "registered_address": registered.get("streetAddress") or common.get("address_line1"),
+        # ADDRESS LINE 2 WAS DROPPED. On the live Zepto payload line 1 is
+        # "Hiranandani Lighthall A Wing 6 Flr" and line 2 is "Saki Vihar
+        # Road, Andheri East," — so the report showed a building with no
+        # street, which is not an address anyone can serve notice at.
+        "registered_address_2": _blank_none(
+            registered.get("streetAddress2") or common.get("address_line2")),
         "registered_city": registered.get("city") or common.get("city"),
+        "registered_district": _blank_none(
+            registered.get("district") or common.get("district")),
         "registered_state": registered.get("state") or common.get("state"),
+        "registered_pincode": _blank_none(
+            registered.get("postalCode") or common.get("pincode")),
+        # --- identity and standing, all previously unread ----------------
+        #
+        # Every one of these is in the payload we already pay for. They
+        # were not parsed, so they could not be shown, so a client reading
+        # the dossier saw less than MCA had actually told us.
+        #
+        # `statusUnderCIRP` is the one that matters most: a company in
+        # the corporate insolvency resolution process is a materially
+        # different counterparty, and this field was going straight to
+        # the floor. It flags in the factset when it is populated.
+        "cirp_status": _blank_none(company.get("statusUnderCIRP")),
+        "roc": _blank_none(company.get("rocName") or common.get("roc_code")),
+        "registration_number": _blank_none(
+            company.get("registrationNumber") or common.get("registration_number")),
+        "company_category": _blank_none(
+            company.get("companyCategory") or common.get("company_category")),
+        "company_sub_category": _blank_none(
+            company.get("companySubcategory") or common.get("company_sub_category")),
+        "company_origin": _blank_none(
+            company.get("companyOrigin") or common.get("company_origin")),
+        "holding_company_cin": _blank_none(common.get("holding_company_cin")),
+        "subscribed_capital": as_int(company.get("subscribedCapital")),
+        "status_changed_on": parse_date(common.get("status_change_date")),
+        "amalgamated_on": parse_date(common.get("amalgamated_date")),
+        # NIC: the code and the fine-grained activity, alongside the broad
+        # division already read below. "46909 · Other non-specialised
+        # wholesale trade n.e.c." says considerably more than
+        # "WHOLESALETRADE,EXCEPTOFMOTORVEHICLESANDMOTORCYCLES".
+        "nic_code": _blank_none(
+            common.get("nic_primary_code") or company.get("mainDivision")),
+        "nic_activity": _blank_none(common.get("nic_primary_description")),
+        # LLP-only. Zero on a company, and the factset hides them there
+        # rather than printing two meaningless zeroes on every dossier.
+        "partner_count": common.get("number_of_partners"),
+        "designated_partner_count": common.get("number_of_designated_partners"),
         # mainDivisionDescription lives in companyData, NOT commonData.
         # commonData carries the finer-grained NIC description instead.
         "nic_division": (

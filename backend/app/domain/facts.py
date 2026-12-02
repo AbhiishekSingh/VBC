@@ -98,7 +98,25 @@ from typing import Any, Iterable, Literal
 #: and the PAN itself are not the same string. Every row rebuilds, and
 #: `scripts/backfill_facts` does it from the stored payloads with no
 #: network and no credits.
-PARSER_VERSION = "5"
+#: "6" — 2 Dec 2026. Fields we already held and did not show. A client
+#: read a dossier with an archive table whose only informative column
+#: was missing, a company master that dropped half of what MCA sent —
+#: the registrar, the registration number, the NIC activity, the second
+#: line of the registered address, and `statusUnderCIRP`, which says
+#: whether the company is in insolvency — a WHOIS "address" with no
+#: street in it, and associated names stripped of the source's own
+#: confidence rating.
+#:
+#: It also corrects a directors table that contradicted itself: one
+#: Ceased date drawn from whichever role ended first, printed beside a
+#: Still-serving count that disagreed with it. Roles are now split into
+#: held and formerly held, each with its dates, and MCA's own board-seat
+#: flag distinguishes directors from the company secretaries and CFOs
+#: listed alongside them.
+#:
+#: A field that was never rendered is not a presentation change — the
+#: finding a reader can draw from the row is different. Rebuild.
+PARSER_VERSION = "6"
 
 Shape = Literal["detail", "summary", "table", "document", "reference", "none"]
 

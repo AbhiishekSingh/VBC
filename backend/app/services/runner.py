@@ -1383,7 +1383,14 @@ class CheckRunner:
                 # no payload of its own. Named explicitly so the row points
                 # at the evidence instead of looking like it lost it.
                 raw={"directors": directors, "_derived_from": "master"},
-                facts=factsets.directors(directors),
+                # MCA's own director count, from the same payload, so the
+                # facts layer can explain the gap between it and the
+                # number of people named rather than leaving a client to
+                # notice it and doubt both figures.
+                facts=factsets.directors(
+                    directors,
+                    reported_count=(master.get("facts") or {}).get("director_count"),
+                ),
             )
 
         if check_id == "charges":

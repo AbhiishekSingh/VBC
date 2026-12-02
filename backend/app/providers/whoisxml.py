@@ -192,6 +192,18 @@ class WhoisXmlProvider(HttpProvider):
             or registrant.get("countryCode"),
             "registrant_state": registrant.get("state"),
             "registrant_city": registrant.get("city"),
+            # THE STREET WAS DROPPED. The factset has always rendered a
+            # "Registrant address" field and it has always been city,
+            # state and country only — "Mumbai, Maharashtra, India" — on
+            # a line labelled as an address. WhoisXML sends the street as
+            # `street1`, with `street2`..`street4` when the registrar
+            # split it. Same omission as the MCA registered address.
+            "registrant_street": ", ".join(
+                str(registrant[k]).strip()
+                for k in ("street1", "street2", "street3", "street4", "street")
+                if str(registrant.get(k) or "").strip()
+            ) or None,
+            "registrant_postal_code": registrant.get("postalCode"),
             "name_servers": servers,
             "status": record.get("status") or registry.get("status"),
             # REDACTION, STATED BY THE SOURCE.

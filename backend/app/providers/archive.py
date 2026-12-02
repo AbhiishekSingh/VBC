@@ -164,7 +164,16 @@ class ArchiveProvider(HttpProvider):
                 "q": query,
                 "output": "json",
                 "rows": rows,
-                "fl[]": ["identifier", "title", "description"],
+                # The factset has always had Source and Date columns and
+                # they were always empty, because this list never asked
+                # for the fields behind them. A permanently blank column
+                # on a client-facing screen reads as "the archive holds
+                # nothing here", which is a different claim from "we did
+                # not request it".
+                "fl[]": [
+                    "identifier", "title", "description",
+                    "creator", "publicdate", "date", "mediatype",
+                ],
             },
         )
         payload = response.payload or {}
