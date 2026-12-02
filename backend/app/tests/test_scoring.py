@@ -14,7 +14,7 @@ from app.catalog.manual_fields import TEMPLATES_BY_ID
 from app.catalog.scan import SCAN_PARAMETERS, BEST_ACHIEVABLE_ALL
 from app.catalog.risk import RISK_RULES
 from app.domain.scoring import score_risk, score_scan, score_surveillance
-from app.domain.types import Pillar, RuleState
+from app.domain.types import CheckResult, CheckStatus, Pillar, RuleState
 from app.tests import fixtures as fx
 
 
@@ -286,6 +286,57 @@ class TestRiskLedger:
         filings = next(l for l in r.ledger if l.id == "r2")
         assert filings.state is RuleState.NOT_SELECTED
         assert filings.explanation == "check not selected for this vendor"
+
+
+class TestAStoredResultCountsEvenIfTheBoxIsNotTicked:
+    """THE LEDGER WAS READING THE FORM, NOT THE VENDOR. Fixed 2026-12-02.
+
+    Participation was decided by `selected` alone — the boxes currently
+    ticked on Step 2. A check that had RUN, returned data and was sitting
+    on the findings screen still reported "check not selected for this
+    vendor" and contributed nothing, whenever the stored selection no
+    longer named it.
+
+    `selected` is an intention and is editable. A stored result is
+    evidence, bought and paid for. The two normally agree, and when they
+    disagree the evidence is the one to believe.
+    """
+
+    @staticmethod
+    def _master_only():
+        """A master result on file, and an EMPTY selection."""
+        return {"master": CheckResult(
+            "master", CheckStatus.PASS, value="Active",
+            raw_response={"facts": {"status": "Active"}},
+        )}
+
+    def test_the_regression(self):
+        r = score_risk(self._master_only(), [])
+        line = next(l for l in r.ledger if l.id == "r1")
+        assert line.state is RuleState.AVAILABLE, (
+            "a check with a result on file must not report 'not selected'"
+        )
+
+    def test_a_rule_whose_check_never_ran_still_sits_out(self):
+        """The fix must not make every rule participate. Nothing ran for
+        `whois` here and no box is ticked for it."""
+        r = score_risk(self._master_only(), [])
+        line = next(l for l in r.ledger if l.id == "r4")
+        assert line.state is RuleState.NOT_SELECTED
+        assert line.contribution == 0
+
+    def test_a_selected_check_with_no_result_yet_still_participates(self):
+        """Unchanged behaviour, pinned. The run may simply not have
+        happened yet, and the ledger should not pre-judge it."""
+        r = score_risk({}, ["master"])
+        line = next(l for l in r.ledger if l.id == "r1")
+        assert line.state is RuleState.AVAILABLE
+
+    def test_an_unconfigured_check_is_still_unconfigured(self):
+        """A result cannot conjure a provider. r12 is a hook."""
+        r = score_risk(self._master_only(), [])
+        line = next(l for l in r.ledger if l.id == "r12")
+        assert line.state is RuleState.NOT_CONFIGURED
 
     def test_four_rules_do_not_participate_for_this_vendor(self):
         """Four sit out — but for two different reasons, which the report

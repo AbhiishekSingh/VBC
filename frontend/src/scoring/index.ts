@@ -433,7 +433,21 @@ export function scoreRisk(
       nothing. The backend was fixed; this copy was not, and the two have
       disagreed on every vendor since.
     */
-    const ran = rule.needs.filter((n) => isConfigured(n) && selection.has(n))
+    /*
+      A STORED RESULT COUNTS, NOT JUST A TICKED BOX. Fixed 2 Dec 2026.
+
+      This read `selected` alone, so a check that had RUN and was sitting
+      on the findings screen still reported "check not selected for this
+      vendor" and contributed nothing, whenever the stored selection no
+      longer named it. `selected` is an intention and is editable; a
+      stored result is evidence, bought and paid for.
+
+      Kept in step with `score_risk` in app/domain/scoring.py —
+      parity.test.ts fails if the two drift.
+    */
+    const ran = rule.needs.filter(
+      (n) => isConfigured(n) && (selection.has(n) || checks[n] !== undefined),
+    )
 
     let state: LedgerLine['state'] = 'available'
     let applied = false

@@ -387,13 +387,31 @@ def score_risk(
     inferring from a silent zero that the vendor is clean.
     """
     selection = set(selected or [])
+
+    #: Checks that actually produced a result for this vendor.
+    #:
+    #: THE TICK LIST WAS THE WRONG QUESTION, FIXED 2026-12-02. This read
+    #: `selected` alone — the boxes currently ticked on Step 2 — so a
+    #: check that had RUN, returned data, and was sitting on the findings
+    #: screen still reported "check not selected for this vendor" and
+    #: contributed nothing, whenever the stored selection no longer named
+    #: it.
+    #:
+    #: The two normally agree, and they are not the same thing.
+    #: `selected` is an INTENTION and is editable. A stored result is
+    #: EVIDENCE, bought and paid for. A ledger that ignores evidence
+    #: because a checkbox moved is reporting on the form rather than on
+    #: the vendor.
+    #:
+    #: Either qualifies. A selected check with no result yet still keeps
+    #: its rule participating, which is the behaviour that was already
+    #: here and is right — the run may simply not have happened yet.
+    has_result = {cid for cid, row in (checks or {}).items() if row is not None}
+
     ledger: list[LedgerLine] = []
 
     for rule in RISK_RULES:
         unconfigured = [n for n in rule.needs if not check(n).is_configured]
-        unselected = [
-            n for n in rule.needs if check(n).is_configured and n not in selection
-        ]
         # A rule participates only when at least one of its sources both
         # EXISTS and was actually run for this vendor.
         #
@@ -405,7 +423,8 @@ def score_risk(
         # looked at. r13 (news + court) hit exactly that the moment court
         # gained a provider.
         ran = [
-            n for n in rule.needs if check(n).is_configured and n in selection
+            n for n in rule.needs
+            if check(n).is_configured and (n in selection or n in has_result)
         ]
 
         applied = False
