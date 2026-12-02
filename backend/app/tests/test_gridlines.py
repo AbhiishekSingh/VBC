@@ -311,13 +311,40 @@ class TestCatalog:
                          "emphistory"):
             assert CHECKS_BY_ID[check_id].provider.value == "gridlines"
 
-    def test_every_person_check_offers_a_consent_reference(self):
+    def test_the_consent_reference_field_was_removed(self):
+        """REVERSED 2026-12-02, at the client's instruction.
+
+        This asserted the opposite: that every person check offered a
+        `consentRef` input. It was never a Gridlines parameter — no
+        request ever carried it — it was VBC's own audit field, where an
+        analyst cited the signed consent behind a lookup that returns a
+        named individual's PAN, date of birth and home address.
+
+        The field is gone from the form. The LOGGING is not: see
+        `test_a_person_check_is_still_logged_without_a_consent_reference`
+        below. Every person check is now recorded as run without a cited
+        consent, so the audit trail states the gap rather than the
+        attestation. That is the consequence of removing the input, and
+        it is recorded here rather than left to be discovered.
+        """
         from app.catalog.checks import CHECKS_BY_ID
 
         for check_id in ("prefill", "footprint", "epfomember",
                          "emphistory"):
             keys = {p.key for p in CHECKS_BY_ID[check_id].params}
-            assert "consentRef" in keys, check_id
+            assert "consentRef" not in keys, check_id
+
+    def test_a_person_check_is_still_logged_without_a_consent_reference(self):
+        """The attestation path is untouched — it simply never receives
+        a reference now, and logs that fact. If someone later removes
+        the logging too, these checks would read a private individual's
+        records with no record of why."""
+        import inspect
+
+        from app.services import runner
+
+        source = inspect.getsource(runner.CheckRunner._person_consent)
+        assert "NO consent reference" in source
 
     def test_none_of_them_feeds_a_scan_parameter(self):
         """Deliberate, and worth pinning so it cannot drift in by accident.

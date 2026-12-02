@@ -572,11 +572,41 @@ class CheckRunner:
             wanted = expand_selection([c for c in only if c in selected])
             # Prerequisites ALREADY ON FILE are dropped rather than
             # re-bought. `master` fetched an hour ago is still `master`.
+            # `needs_confirmation` belongs here for the same reason the
+            # other three do: it is a result on file, bought and paid
+            # for. A person-level check returns it when some subjects
+            # answered and some did not, and it was missing from this
+            # set until 2026-12-02 — so a partially-answered prerequisite
+            # was re-bought at ₹5 a subject.
             already = {
                 row.check_id for row in vendor.checks
-                if row.status in ("pass", "warn", "fail")
+                if row.status in ("pass", "warn", "fail", "needs_confirmation")
             }
-            selected = [c for c in wanted if c in only or c not in already]
+            # EXPLICITLY REQUESTED CHECKS ARE REFUSED TOO, NOT JUST
+            # PREREQUISITES.
+            #
+            # This read `c in only or c not in already`, so anything the
+            # caller named ran again regardless — the "already on file"
+            # protection covered prerequisites and nothing else. The
+            # Select screen filters locked checks out of its request, so
+            # the guarantee held only as long as the request came from
+            # that screen. A UI-only guard over real money is not a
+            # guard.
+            #
+            # Re-running a check that has answered now takes one
+            # deliberate step: set the result aside on the findings
+            # screen, which keeps the evidence, keeps the spend record,
+            # and asks why.
+            selected = [c for c in wanted if c not in already]
+            refused = [c for c in only if c in already]
+            if refused:
+                self._audit(
+                    vendor.id, "RUN_REFUSED_ALREADY_ON_FILE",
+                    f"{len(refused)} check(s) were requested and NOT run "
+                    f"because a result is already on file: "
+                    f"{', '.join(sorted(refused))}. Nothing was charged. "
+                    f"Set the result aside to run one again.",
+                )
             self._audit(
                 vendor.id, "RUN_PARTIAL",
                 f"Running {len(selected)} check(s) only: "

@@ -41,8 +41,13 @@ function withPrerequisites(checkId: string, acc: string[] = []): string[] {
   return acc
 }
 
-/** Statuses that mean the check ANSWERED, and must not be bought again. */
-const ANSWERED: CheckStatus[] = ['pass', 'warn', 'fail']
+/** Statuses that mean the check ANSWERED, and must not be bought again.
+ *
+ *  `needs_confirmation` was missing until 2 Dec 2026 — see the longer
+ *  note in Select.tsx. It is what a person-level check returns when some
+ *  subjects answered and some did not, and leaving it out meant Run more
+ *  re-bought every subject at ₹5 a head. */
+const ANSWERED: CheckStatus[] = ['pass', 'warn', 'fail', 'needs_confirmation']
 
 interface InputRow {
   label: string

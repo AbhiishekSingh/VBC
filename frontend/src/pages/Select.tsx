@@ -120,7 +120,27 @@ const isSelectable = (id: string, _blocked?: ReadonlyMap<string, string>): boole
  * right, because the analyst has said the evidence does not stand and
  * running it again is how they replace it.
  */
-const ANSWERED: CheckStatus[] = ['pass', 'warn', 'fail']
+/*
+  `needs_confirmation` ADDED 2 DEC 2026, AND ITS ABSENCE WAS COSTING
+  MONEY.
+
+  A person-level check runs once PER SUBJECT at ₹5 each, and returns
+  NEEDS_CONFIRMATION when some subjects answered and some did not — two
+  of three directors is not a pass on the third. That status was added
+  with migration 0013 and this list was never updated, so the most
+  expensive group on the screen was the one check type that never
+  locked.
+
+  The result: a partially-answered person check stayed ticked and
+  re-runnable, and running it again re-called and re-charged EVERY
+  subject, including the ones already on file. One click on a board of
+  five is ₹25, with nothing on screen to say so.
+
+  It is a result on file like any other. To retry a subject, set the
+  result aside on Step 3 — which is the same door every other check
+  uses, and it asks why.
+*/
+const ANSWERED: CheckStatus[] = ['pass', 'warn', 'fail', 'needs_confirmation']
 
 function answeredChecks(vendor: Vendor): Set<string> {
   return new Set(

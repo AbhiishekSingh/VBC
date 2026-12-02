@@ -747,10 +747,23 @@ CHECKS: tuple[CheckDefinition, ...] = (
     # digital footprint and EPFO employment history — and even a company's
     # own number resolves to whoever holds the SIM.
     #
-    # Each therefore carries a `consentRef` parameter. The runner warns
-    # when it is blank and records who proceeded anyway; that attestation
-    # is what the `consent` value sent to Gridlines is drawn from. Nothing
-    # here hardcodes it. See app/providers/gridlines.py.
+    # THE `consentRef` FIELD WAS REMOVED FROM ALL FIVE ON 2026-12-02,
+    # at the client's instruction, and what it did is worth recording.
+    #
+    # It was never a Gridlines parameter — no request carried it. It was
+    # OUR audit field: an analyst typed a reference to the signed
+    # consent, and the runner wrote it to the audit log beside the call.
+    # Left blank, the runner logged "run with NO consent reference" and
+    # named who proceeded anyway.
+    #
+    # Removing the input does NOT remove the logging. `_person_consent`
+    # is unchanged and still records the attestation — it now simply
+    # never receives one, so every person check from here on is logged
+    # as run without a cited consent. The gap is recorded rather than
+    # the consent, which is the honest result of taking the field away.
+    #
+    # If this needs reversing, the parameter is one `_p(...)` line per
+    # check and `_person_consent` already reads `consentRef`.
     #
     # None of them feeds a SCAN parameter. No parameter among the eighteen
     # means "the contact person's home address", and mapping one would be
@@ -778,8 +791,6 @@ CHECKS: tuple[CheckDefinition, ...] = (
         params=(
             _p("mobile", "Contact mobile", required=True,
                from_vendor="contact_mobile", placeholder="9876543210"),
-            _p("consentRef", "Consent reference",
-               placeholder="e.g. signed declaration dated 12 Oct 2026"),
             _p("firstName", "First name", placeholder="narrows the match"),
             _p("lastName", "Last name", placeholder="narrows the match"),
         ),
@@ -794,7 +805,6 @@ CHECKS: tuple[CheckDefinition, ...] = (
         params=(
             _p("mobile", "Contact mobile", required=True,
                from_vendor="contact_mobile", placeholder="9876543210"),
-            _p("consentRef", "Consent reference"),
             _p("email", "Email", placeholder="optional, narrows the match"),
         ),
     ),
@@ -831,7 +841,6 @@ CHECKS: tuple[CheckDefinition, ...] = (
         params=(
             _p("mobile", "Contact mobile", required=True,
                from_vendor="contact_mobile", placeholder="9876543210"),
-            _p("consentRef", "Consent reference"),
             # NO `from_vendor="pan"`. It used to prefill the VENDOR'S
             # PAN — the company's — into a field that narrows a lookup
             # for a PERSON. Two different entities, and a PAN is the
@@ -865,7 +874,6 @@ CHECKS: tuple[CheckDefinition, ...] = (
             # any more, so a blank here is a missing input and the run
             # says so plainly rather than calling with nothing.
             _p("uan", "UAN", required=True, placeholder="100123456789"),
-            _p("consentRef", "Consent reference"),
         ),
     ),
 )

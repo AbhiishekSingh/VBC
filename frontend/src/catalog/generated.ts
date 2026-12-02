@@ -2398,17 +2398,6 @@ export const CHECKS = [
         "placeholder": "9876543210"
       },
       {
-        "key": "consentRef",
-        "label": "Consent reference",
-        "required": false,
-        "fromVendor": null,
-        "fromResult": null,
-        "type": "text",
-        "options": [],
-        "default": "",
-        "placeholder": "e.g. signed declaration dated 12 Oct 2026"
-      },
-      {
         "key": "firstName",
         "label": "First name",
         "required": false,
@@ -2462,17 +2451,6 @@ export const CHECKS = [
         "placeholder": "9876543210"
       },
       {
-        "key": "consentRef",
-        "label": "Consent reference",
-        "required": false,
-        "fromVendor": null,
-        "fromResult": null,
-        "type": "text",
-        "options": [],
-        "default": "",
-        "placeholder": ""
-      },
-      {
         "key": "email",
         "label": "Email",
         "required": false,
@@ -2515,17 +2493,6 @@ export const CHECKS = [
         "placeholder": "9876543210"
       },
       {
-        "key": "consentRef",
-        "label": "Consent reference",
-        "required": false,
-        "fromVendor": null,
-        "fromResult": null,
-        "type": "text",
-        "options": [],
-        "default": "",
-        "placeholder": ""
-      },
-      {
         "key": "pan",
         "label": "PAN of the person",
         "required": false,
@@ -2566,17 +2533,6 @@ export const CHECKS = [
         "options": [],
         "default": "",
         "placeholder": "100123456789"
-      },
-      {
-        "key": "consentRef",
-        "label": "Consent reference",
-        "required": false,
-        "fromVendor": null,
-        "fromResult": null,
-        "type": "text",
-        "options": [],
-        "default": "",
-        "placeholder": ""
       }
     ]
   }
