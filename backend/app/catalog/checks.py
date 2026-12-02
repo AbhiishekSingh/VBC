@@ -631,56 +631,35 @@ CHECKS: tuple[CheckDefinition, ...] = (
             _p("offset", "Skip rows", type="number", default="0"),
         ),
     ),
-    # ---- Admin · reference data and freshness. Feed no parameter and no
-    # ---- risk rule, exactly like FileSure's wallet check.
-    CheckDefinition(
-        id="courtcaps",
-        group=CheckGroup.ADMIN,
-        name="Court search capabilities",
-        endpoint="GET /search/capabilities",
-        provider=EC,
-        note="Which filters and name-match modes Case Search supports. Free.",
-        admin=True,
-    ),
-    CheckDefinition(
-        id="courtenums",
-        group=CheckGroup.ADMIN,
-        name="Court enum reference",
-        endpoint="GET /enums",
-        provider=EC,
-        note="Live case-status and bench-type codes. Free of charge, authenticated.",
-        admin=True,
-        params=(_p("types", "Enum types", default="caseStatus,benchType"),),
-    ),
-    CheckDefinition(
-        id="courtstructure",
-        group=CheckGroup.ADMIN,
-        name="Court structure",
-        endpoint="GET /causelist/court-structure/…",
-        provider=EC,
-        note="States, districts and complexes. High courts appear as districts.",
-        admin=True,
-        params=(
-            _p("state", "State code", placeholder="DL"),
-            _p("districtCode", "District code", placeholder="1"),
-        ),
-    ),
-    CheckDefinition(
-        id="courtdates",
-        group=CheckGroup.ADMIN,
-        name="Cause list available dates",
-        endpoint="GET /causelist/available-dates",
-        provider=EC,
-        note="Which dates hold cause-list data. Free with auth.",
-        admin=True,
-        params=(
-            _p("state", "State code", placeholder="DL"),
-            _p("districtCode", "District code"),
-            _p("courtComplexCode", "Complex code"),
-            _p("courtNo", "Court room"),
-            _p("court", "Court identifier"),
-        ),
-    ),
+    # ---- Admin · reference data and freshness ---------------------------
+    #
+    # FIVE eCOURTS REFERENCE CHECKS WERE REMOVED HERE ON 2026-12-02:
+    # `courtcaps`, `courtenums`, `courtstructure`, `courtdates` and
+    # `courtchecks`. They described the API, never the vendor, and they
+    # were rendering on client-facing dossiers under "Account & Data
+    # Freshness" — a block whose best row said "45 searchable field(s)"
+    # and whose worst said "Provider rejected the call".
+    #
+    # `courtdates` was also simply broken: it sent no filters and the
+    # provider answered `400 MISSING_FILTER: At least one filter
+    # parameter must be provided`. Every run of it was a guaranteed
+    # failure printed on a report.
+    #
+    # NOTHING ELSE DEPENDED ON THEM. Each was referenced in exactly two
+    # places — here and one dispatch branch in the runner. No `requires`,
+    # no `feeds`, no risk rule, no SCAN parameter.
+    #
+    # THE ADAPTER METHODS STAY, and that is deliberate rather than
+    # untidy. `search_capabilities()` is still called INTERNALLY by case
+    # search to validate filter names, cached on the provider, and
+    # removing it would disable that guard. The others follow the
+    # pattern already set by `order/{file}` and `bulk-refresh`: coded,
+    # tested, reachable from a REPL for debugging, exposed to nobody.
+    #
+    # The stored `vendor_checks` rows were deliberately NOT deleted —
+    # `check_definitions` is a foreign-key parent and an audit file does
+    # not get rewritten. They simply stop rendering, because Findings
+    # builds its rows from the catalog rather than from stored results.
     CheckDefinition(
         id="caserefresh",
         group=CheckGroup.ADMIN,
@@ -691,20 +670,6 @@ CHECKS: tuple[CheckDefinition, ...] = (
         note="Async — queues a re-pull; the provider quotes 5-10 minutes",
         admin=True,
         params=(_p("cnr", "CNR", required=True, from_result="courtsearch"),),
-    ),
-    CheckDefinition(
-        id="courtchecks",
-        group=CheckGroup.ADMIN,
-        name="Legal checks on this account",
-        endpoint="GET /legal-check",
-        provider=EC,
-        note="Every legal check submitted, with its risk band. Free.",
-        admin=True,
-        params=(
-            _p("status", "Status", type="select",
-               options=("", "completed", "running", "failed"), default="completed"),
-            _p("page_size", "Rows", type="number", default="20"),
-        ),
     ),
     # ================= Hooks · defined, no provider wired up ==============
     CheckDefinition(
@@ -947,9 +912,20 @@ def dependents(check_id: str) -> list[str]:
 
 
 def expand_selection(selected: list[str]) -> list[str]:
-    """A selection with every transitive prerequisite folded in."""
+    """A selection with every transitive prerequisite folded in.
+
+    IDS NO LONGER IN THE CATALOG ARE SKIPPED, not raised on. A vendor's
+    `selected` array is stored, so it can name a check that has since
+    been retired — five eCourts reference checks were removed on
+    2026-12-02 and their ids sit in the selections of every vendor run
+    before that date. `resolve_dependencies` raises KeyError on an
+    unknown id, so without this a historical vendor could not be re-run
+    at all: the retired check would take the whole run down with it.
+    """
     out: list[str] = []
     for cid in selected:
+        if cid not in CHECKS_BY_ID:
+            continue
         for dep in resolve_dependencies(cid):
             if dep not in out:
                 out.append(dep)
@@ -965,8 +941,11 @@ def expand_selection(selected: list[str]) -> list[str]:
 #: person-level checks landed on 2026-11-06; and 51 on 2026-11-07 when
 #: `personaddr` was removed — Gridlines refuses that product for this
 #: account, in the Mobile Intelligence Suite as well as here, so it was
-#: never a check anybody could run.
-assert len(CHECKS) == 52, f"expected 52 checks, got {len(CHECKS)}"
+#: never a check anybody could run. 47 on 2026-12-02: the five eCourts
+#: reference checks were removed — they described the API rather than the
+#: vendor and were printing on client dossiers, one of them (`courtdates`)
+#: failing every single time because it sent no filter parameter.
+assert len(CHECKS) == 47, f"expected 47 checks, got {len(CHECKS)}"
 #: 7, down from 8 on 2026-09-14: `court` came back from hook to ACTIVE.
 #: It had been demoted on 2026-09-08 when LegalCheck submit rejected every
 #: body shape tried — the cause turned out to be a single field, a company

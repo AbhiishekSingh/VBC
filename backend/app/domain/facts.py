@@ -116,7 +116,17 @@ from typing import Any, Iterable, Literal
 #:
 #: A field that was never rendered is not a presentation change — the
 #: finding a reader can draw from the row is different. Rebuild.
-PARSER_VERSION = "6"
+#: "7" — 2 Dec 2026. Case detail, and the same fault at its worst. The
+#: screen reported "Hearings 8" and "Orders 5" — two numbers — and threw
+#: away the thirteen rows behind them: every hearing with its date, its
+#: purpose and the judges who sat, and five interim orders carrying the
+#: court's own text. A matter adjourned six times without being heard
+#: and a matter argued over six sittings are both "8".
+#:
+#: Also added: the stage of the case (`case_status` reads PENDING where
+#: `stageOfCase` reads ADJOURN), the last hearing date, the bench, the
+#: advocates, and counts of linked cases, caveats and notices.
+PARSER_VERSION = "7"
 
 Shape = Literal["detail", "summary", "table", "document", "reference", "none"]
 

@@ -47,10 +47,27 @@ class ProviderError(Exception):
     #: be told apart without reading English.
     status: int | None = None
 
-    def __init__(self, *args, status: int | None = None):
+    #: THE PROVIDER'S OWN BODY, when they sent one with the refusal.
+    #:
+    #: Added 2026-12-02. A rejected LegalCheck submit put "Provider
+    #: rejected the call · HTTP 400 — UNKNOWN_MODEL" on screen above the
+    #: line "No stored payload for this check. This is a placeholder,
+    #: not evidence." The status line was right and the second line was
+    #: a loss: the provider HAD answered, in writing, and their answer
+    #: was thrown away. A refusal is evidence of what happened — it is
+    #: how the account's state, the request's shape and the provider's
+    #: reasoning are reconstructed a month later.
+    #:
+    #: `ProviderParseGap` has carried its payload since September for
+    #: exactly this reason. This closes the same hole on the other side.
+    payload: Any = None
+
+    def __init__(self, *args, status: int | None = None, payload: Any = None):
         super().__init__(*args)
         if status is not None:
             self.status = status
+        if payload is not None:
+            self.payload = payload
 
 
 class ProviderUnavailable(ProviderError):
@@ -204,6 +221,22 @@ class ProviderResponse:
     wallet_after: int | None = None
 
 
+def _safe_body(response: httpx.Response) -> Any:
+    """The refusal body, as JSON when it is JSON and as text when it is not.
+
+    Capped, because a 500 from a misconfigured gateway can be a whole
+    HTML error page and this ends up stored on the finding. The cap is
+    generous enough for every structured error any of these providers
+    sends — eCourts' `{"error": {"code": ..., "message": ...}}` with a
+    `details[]` array is a few hundred bytes.
+    """
+    try:
+        return response.json()
+    except Exception:
+        text = (response.text or "")[:4000]
+        return {"_body": text} if text else None
+
+
 class HttpProvider:
     """Base class: a client, retries, and the spend guard."""
 
@@ -322,7 +355,13 @@ class HttpProvider:
             if response.status_code >= 400:
                 raise ProviderRejected(
                     f"{self.name}: HTTP {response.status_code} on {url} — "
-                    f"{self._error_detail(response)}"
+                    f"{self._error_detail(response)}",
+                    status=response.status_code,
+                    # Kept, not summarised. `_error_detail` pulls one
+                    # readable line out for the status bar; the body
+                    # often carries an error code, a request id and a
+                    # `details[]` array that the line does not.
+                    payload=_safe_body(response),
                 )
 
             return self._build(response, binary=binary)
@@ -369,6 +408,10 @@ class HttpProvider:
             )
         except (ValueError, TypeError, AttributeError):
             return
+
+    @staticmethod
+    def _safe_body_static(response: httpx.Response) -> Any:
+        return _safe_body(response)
 
     def _error_detail(self, response: httpx.Response) -> str:
         try:

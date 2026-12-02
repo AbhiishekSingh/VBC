@@ -219,6 +219,25 @@ class Settings(BaseSettings):
     #: a separate billed call, which is what `ecourts_max_orders` caps.
     ecourts_order_paisa: int = 150
 
+    #: Which LegalCheck MODEL to submit against.
+    #:
+    #: A SETTING SINCE 2026-12-02, and it was overdue. `eCI-1.2` was a
+    #: default argument buried in the adapter's method signature, and on
+    #: 2 Dec the provider answered every submit with
+    #: `400 UNKNOWN_MODEL: The requested model is not supported` — the
+    #: name had been renamed, retired, or was never on this account.
+    #: Correcting a hardcoded default means a code change, a review and
+    #: a deploy for what is one word.
+    #:
+    #: The valid values come from the provider, free and unauthenticated
+    #: by nothing more than the usual bearer token:
+    #:
+    #:     GET /api/partner/legal-check/models
+    #:
+    #: Same reasoning as the two FinAGG actions. That endpoint's version
+    #: was NOT a setting and the correction took two months.
+    ecourts_check_model: str = "eCI-1.2"
+
     #: Case re-scrape. PUBLISHED at 0.75 credits per CNR, charged on every
     #: request. It read `ecourts_case_paisa` until 13 Nov 2026, so the
     #: guard reserved ₹1.50 for a ₹0.75 call while the catalogue quoted

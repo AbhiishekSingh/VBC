@@ -862,6 +862,71 @@ function RunList({
   const [reason, setReason] = useState('')
 
   /*
+    NEWEST FIRST, BY THE TIME THE PROVIDER ANSWERED.
+
+    The order used to be whatever the API returned, which is insertion
+    order and holds only by accident. A case detail run four times is
+    four long panels, and "which of these is current" is the first
+    question anybody asks of them — it should not depend on a database
+    default.
+
+    Runs with no `fetchedAt` sort last rather than first: an undated row
+    is older evidence than a dated one, never newer.
+  */
+  const ordered = useMemo(
+    () =>
+      [...runs].sort(
+        (a, b) =>
+          new Date(b.fetchedAt ?? 0).getTime() - new Date(a.fetchedAt ?? 0).getTime(),
+      ),
+    [runs],
+  )
+
+  /*
+    COLLAPSED, EXCEPT THE ONE THAT COUNTS.
+
+    A check run several times stacked every result open, one under the
+    other. On the case-detail check that is a full field list, a hearing
+    timeline and five court orders PER RUN, and the result that actually
+    feeds the score is somewhere down the page.
+
+    Open by default: the primary result, or the newest when none is
+    marked. Everything else is one click away, and the header still
+    carries its status, value, subject and time — so the list reads as a
+    history without being a wall.
+
+    A single result is never collapsed. There is nothing to compare it
+    with and hiding it would be a click for no reason.
+  */
+  const defaultOpen = useMemo(() => {
+    const primary = ordered.find((r) => r.isPrimary && !r.ignoredAt)
+    const first = primary ?? ordered.find((r) => !r.ignoredAt) ?? ordered[0]
+    return first?.id
+  }, [ordered])
+
+  // Ids the analyst has FLIPPED away from their default state, rather
+  // than a set of open ids. Holding "open" directly would mean rebuilding
+  // the set whenever the primary result changes, and a run marked
+  // "Use this" would silently collapse under the analyst's cursor.
+  const [flipped, setFlipped] = useState<Set<number>>(() => new Set())
+
+  const isOpen = (run: CheckResult): boolean => {
+    if (run.id === undefined) return true
+    const openByDefault = run.id === defaultOpen
+    return flipped.has(run.id) ? !openByDefault : openByDefault
+  }
+
+  const toggleRun = (runId: number | undefined) => {
+    if (runId === undefined) return
+    setFlipped((prev) => {
+      const next = new Set(prev)
+      if (next.has(runId)) next.delete(runId)
+      else next.add(runId)
+      return next
+    })
+  }
+
+  /*
     ONE RESULT IS QUIETER, NOT BARE.
 
     The header used to be suppressed entirely for a check that had run
@@ -932,9 +997,10 @@ function RunList({
 
   return (
     <>
-      {runs.map((run, index) => {
+      {ordered.map((run, index) => {
         const keyId = run.id === undefined ? checkId : `${checkId}#${run.id}`
         const subject = runSubject(checkId, run)
+        const bodyOpen = single || isOpen(run)
 
         return (
           <div
@@ -946,9 +1012,24 @@ function RunList({
           >
             {(
               <div className={`run-head${single ? ' is-lone' : ''}`}>
+                {/* THE WHOLE RESULT FOLDS, not just its raw payload. One
+                    case-detail run is a field list, a hearing timeline
+                    and five court orders; four of them stacked open is a
+                    page nobody scrolls to the end of. */}
+                {!single && (
+                  <button
+                    type="button"
+                    className="btn sm ghost run-fold"
+                    aria-expanded={bodyOpen}
+                    title={bodyOpen ? 'Collapse this result' : 'Expand this result'}
+                    onClick={() => toggleRun(run.id)}
+                  >
+                    {bodyOpen ? '⌄' : '›'}
+                  </button>
+                )}
                 {!single && (
                   <span className="run-ord small nums muted">
-                    #{runs.length - index}
+                    #{ordered.length - index}
                   </span>
                 )}
                 {!single && <StatusBadge status={run.status} />}
@@ -1077,16 +1158,18 @@ function RunList({
               </div>
             )}
 
-            <ResultBody
-              vendor={vendor}
-              checkId={checkId}
-              result={run}
-              keyId={keyId}
-              rawOpen={rawOpen}
-              toggleRaw={toggleRaw}
-              copied={copied}
-              copy={copy}
-            />
+            {bodyOpen && (
+              <ResultBody
+                vendor={vendor}
+                checkId={checkId}
+                result={run}
+                keyId={keyId}
+                rawOpen={rawOpen}
+                toggleRaw={toggleRaw}
+                copied={copied}
+                copy={copy}
+              />
+            )}
           </div>
         )
       })}

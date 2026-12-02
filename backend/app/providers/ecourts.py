@@ -67,6 +67,7 @@ from app.providers.base import (
     NotConfigured,
     ParseGuard,
     ProviderParseGap,
+    ProviderRejected,
     ProviderUnavailable,
     Spend,
     dig,
@@ -236,7 +237,11 @@ class EcourtsProvider(HttpProvider):
         directors: list[str] | None = None,
         father_name: str | None = None,
         date_of_birth: str | None = None,
-        model: str = "eCI-1.2",
+        # None means "whatever VBC_ECOURTS_CHECK_MODEL says". NOT a
+        # literal default: a model name hardcoded here needs a deploy to
+        # change, and on 2026-12-02 the provider stopped recognising the
+        # one that was written in. See config.ecourts_check_model.
+        model: str | None = None,
         notes: str = "",
     ) -> dict:
         """Queue a check. Returns the code needed to collect the report.
@@ -303,23 +308,54 @@ class EcourtsProvider(HttpProvider):
         if notes:
             subject["notes"] = notes
 
-        response = self._paid(
-            "ecourts.legal-check", self.settings.ecourts_check_paisa,
-            "POST", self._url("legal-check"),
-            headers=self._headers({
-                "Content-Type": "application/json",
-                "Idempotency-Key": idempotency_key,
-            }),
-            json={
-                "subject_type": subject_type,
-                "subject": subject,
-                "config": {
-                    "model": model,
-                    "purpose": "vendor_onboarding",
-                    "client_ref_no": client_ref_no,
+        model = (model or self.settings.ecourts_check_model or "").strip()
+        if not model:
+            raise NotConfigured(
+                "No LegalCheck model is configured. Set "
+                "VBC_ECOURTS_CHECK_MODEL to a value from "
+                "GET /legal-check/models and restart. Until then this "
+                "check reports not_configured, which is not the same as "
+                "a vendor having no litigation."
+            )
+
+        try:
+            response = self._paid(
+                "ecourts.legal-check", self.settings.ecourts_check_paisa,
+                "POST", self._url("legal-check"),
+                headers=self._headers({
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": idempotency_key,
+                }),
+                json={
+                    "subject_type": subject_type,
+                    "subject": subject,
+                    "config": {
+                        "model": model,
+                        "purpose": "vendor_onboarding",
+                        "client_ref_no": client_ref_no,
+                    },
                 },
-            },
-        )
+            )
+        except ProviderRejected as exc:
+            # SAY WHICH SETTING, AND WHERE THE VALUES COME FROM.
+            #
+            # The bare message was "HTTP 400 — UNKNOWN_MODEL: The
+            # requested model is not supported", which tells the reader
+            # something is wrong and not one thing they can do. The
+            # model is now a setting precisely so the answer is an .env
+            # line, and the error should say so rather than leaving it
+            # to be discovered in the source.
+            if "UNKNOWN_MODEL" in str(exc).upper():
+                raise ProviderRejected(
+                    f"{exc} · The model is VBC_ECOURTS_CHECK_MODEL, "
+                    f"currently {model!r}. List the values this account "
+                    f"accepts with GET /legal-check/models — it is free — "
+                    f"then set it in .env and restart. No deploy is "
+                    f"needed, and nothing was charged for this refusal.",
+                    status=getattr(exc, "status", None),
+                    payload=getattr(exc, "payload", None),
+                ) from exc
+            raise
 
         data = (response.payload or {}).get("data") or {}
         code = data.get("code")
@@ -790,6 +826,34 @@ class EcourtsProvider(HttpProvider):
             "next_hearing_date": case.get("nextHearingDate"),
             "decision_date": case.get("decisionDate"),
             "case_duration_days": case.get("caseDurationDays"),
+            #: EVERY HEARING THE COURT HAS HELD, with its date, its purpose
+            #: and the judges who sat. Read from the payload since
+            #: 2026-12-02; before that the screen showed `hearing_count` —
+            #: the number 8 — and discarded the eight rows behind it. A
+            #: case's history IS the hearings: six adjournments in a row
+            #: and six substantive hearings are both "8", and they describe
+            #: opposite matters.
+            "hearing_history": case.get("historyOfCaseHearings") or [],
+            "last_hearing_date": case.get("lastDateOfHearing"),
+            #: Where the matter actually STANDS, as opposed to whether it
+            #: is open. `case_status` says PENDING; this says ADJOURN.
+            "stage_of_case": case.get("stageOfCase"),
+            "stage_of_case_raw": case.get("stageOfCaseRaw"),
+            "filing_to_first_hearing_days": case.get("filingToFirstHearingDays"),
+            # ---- who appeared --------------------------------------------
+            "petitioner_advocates": case.get("petitionerAdvocates") or [],
+            "respondent_advocates": case.get("respondentAdvocates") or [],
+            # ---- things attached to the matter ---------------------------
+            #: All empty on the consumer complaint captured on 2026-12-02,
+            #: and none of them is empty by nature. A linked case or a
+            #: caveat changes what the matter is; counting them costs
+            #: nothing and their absence is then a stated absence.
+            "linked_cases": case.get("linkCases") or [],
+            "tagged_matters": case.get("taggedMatters") or [],
+            "notices": case.get("notices") or [],
+            "caveats": case.get("caveatDetails") or [],
+            "filed_documents": case.get("filedDocuments") or [],
+            "bench_name": case.get("benchName"),
             # ---- court ---------------------------------------------------
             "court_name": case.get("courtName"),
             "court_code": case.get("courtCode"),

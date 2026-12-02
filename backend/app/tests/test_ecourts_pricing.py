@@ -33,7 +33,15 @@ BILLABLE = {
     "court": 9_900,
 }
 
-FREE = {"courtcaps", "courtenums", "courtstructure", "courtdates", "courtchecks"}
+#: Removed from the catalog on 2026-12-02. They were the free ones, and
+#: being free is exactly why they survived so long without anyone asking
+#: what they were doing on a client's dossier: they cost nothing to run,
+#: so nothing ever flagged them. See catalog/checks.py for the reasoning.
+REMOVED = {"courtcaps", "courtenums", "courtstructure", "courtdates",
+           "courtchecks"}
+
+#: Nothing is free any more. Every eCourts check that remains bills.
+FREE: set[str] = set()
 
 
 class TestTheCatalogueIsPriced:
@@ -42,8 +50,7 @@ class TestTheCatalogueIsPriced:
             assert CHECKS_BY_ID[check_id].cost_paisa == paisa, check_id
 
     def test_the_free_ones_stay_free(self):
-        """They describe the API, not the vendor, and the docs say they
-        cost nothing. Pricing them would overstate every run."""
+        """Vacuous today, kept for the next free check somebody adds."""
         for check_id in FREE:
             assert CHECKS_BY_ID[check_id].cost_paisa == 0, check_id
 
@@ -58,6 +65,33 @@ class TestTheCatalogueIsPriced:
             "these eCourts checks are in neither list, so nobody has said "
             "whether they bill: " + ", ".join(unaccounted)
         )
+
+
+class TestTheReferenceChecksAreGone:
+    """THE REGRESSION. They rendered on client dossiers under "Account &
+    Data Freshness", saying things like "45 searchable field(s)" and
+    "2 enum group(s)" about a vendor's due-diligence report."""
+
+    def test_none_of_them_is_in_the_catalog(self):
+        for check_id in sorted(REMOVED):
+            assert check_id not in CHECKS_BY_ID, (
+                f"{check_id} is back in the catalog. It describes the API, "
+                f"not the vendor, and it renders on the client report."
+            )
+
+    def test_nothing_left_in_the_catalog_requires_one(self):
+        """They had no dependents when removed. If something grows one,
+        that check will skip forever with no explanation."""
+        for c in CHECKS:
+            assert not (set(c.requires) & REMOVED), c.id
+
+    def test_the_adapter_methods_are_deliberately_kept(self):
+        """`search_capabilities` is still called INTERNALLY by case search
+        to validate filter names. Removing the method with the check would
+        have disabled that guard silently."""
+        from app.providers.ecourts import EcourtsProvider
+
+        assert hasattr(EcourtsProvider, "search_capabilities")
 
 
 class TestTheGuardAndTheScreenAgree:

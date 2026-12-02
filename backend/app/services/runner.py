@@ -100,6 +100,10 @@ _EXTRA_ORDERING: dict[str, tuple[str, ...]] = {
     "download": ("filings",),
     # casedetail reads the first CNR out of the courtsearch finding.
     "casedetail": ("courtsearch",),
+    # courtsearch reads the vendor's FORMER names out of the MCA master,
+    # so litigation filed before a rename is still found. Ordering only —
+    # a run without `master` selected still searches the current names.
+    "courtsearch": ("master",),
 }
 
 
@@ -319,6 +323,42 @@ def _checks_in_scope(provider: str, product: str) -> list[str]:
     return [
         c.id for c in CHECKS_BY_ID.values()
         if _billing_scope(c.id) == (provider, product)
+    ]
+
+
+#: How many former names a court search will add. Each is a separate
+#: paid call, and a company with a long renaming history would otherwise
+#: turn one ₹0.60 check into six without the analyst choosing it.
+_MAX_FORMER_NAMES = 3
+
+
+def _dedupe_names(names: list[str]) -> list[str]:
+    """Distinct names, case- and space-insensitively, first spelling kept."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for name in names:
+        text = str(name or "").strip()
+        key = " ".join(text.lower().split())
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+    return out
+
+
+def _former_names(master) -> list[str]:
+    """Previous registered names, newest first, out of the MCA master.
+
+    MCA reports these in a payload VBC has already bought, and the court
+    search ignored them until 2026-12-02 — so litigation filed under a
+    company's earlier name was invisible, and "no cases found" is the
+    most reassuring sentence this product prints.
+    """
+    facts = (master or {}).get("facts") if isinstance(master, dict) else None
+    history = (facts or {}).get("name_history") or []
+    return [
+        str(h.get("oldName")).strip()
+        for h in history
+        if isinstance(h, dict) and str(h.get("oldName") or "").strip()
     ]
 
 
@@ -1097,9 +1137,25 @@ class CheckRunner:
                 account_blocked_status=getattr(exc, "status", None),
             )
         except ProviderRejected as exc:
+            # THE REFUSAL IS EVIDENCE. This used to store nothing, so the
+            # screen read "Provider rejected the call" above "No stored
+            # payload for this check" — the provider had answered in
+            # writing and the answer was dropped. An error code, a
+            # request id and a `details[]` array are what make a
+            # rejection diagnosable a month later.
+            payload = getattr(exc, "payload", None)
             return Finding(
                 check_id, CheckStatus.UNAVAILABLE, "Provider rejected the call", str(exc),
                 error=str(exc),
+                raw={
+                    "_rejected": str(exc),
+                    "_status": getattr(exc, "status", None),
+                    "_note": (
+                        "The provider refused this call. Their own response "
+                        "is below — it is not a finding about the vendor."
+                    ),
+                    "response": payload,
+                } if payload is not None else None,
             )
         except ProviderParseGap as exc:
             # The source answered; WE could not read it. An application
@@ -2031,10 +2087,24 @@ class CheckRunner:
             # party name, that is the search they asked for. Only the
             # vendor's own two names are tried together, and only when
             # they actually differ. Each is a paid call.
+            # AND THE NAMES THE COMPANY USED TO HAVE.
+            #
+            # MCA reports previous names in the master payload we have
+            # already paid for, and this search ignored them until
+            # 2026-12-02. Zepto Limited was KIRANAKART TECHNOLOGIES
+            # PRIVATE LIMITED until 2025; a search on the current name
+            # cannot find a 2023 suit filed against the old one, and the
+            # older matters are usually the more serious ones.
+            #
+            # Each name is a separate paid call at ₹0.60, so this is
+            # bounded: the current two names plus at most three former
+            # ones, deduplicated case-insensitively.
             typed = get("parties", "").strip()
-            names = [typed] if typed else [
-                n for n in (vendor.legal_name, vendor.name) if n and n.strip()
-            ]
+            former = _former_names(master) if not typed else []
+            names = [typed] if typed else _dedupe_names(
+                [n for n in (vendor.legal_name, vendor.name) if n and n.strip()]
+                + former[:_MAX_FORMER_NAMES]
+            )
             data = ec.case_search_names(
                 names,
                 courtCodes=get("courtCodes") or None,
@@ -2222,64 +2292,27 @@ class CheckRunner:
                 raw=data,
                 facts=factsets.causelist(data, subject=subject),
             )
-        # ---- Admin · reference data. No SCAN parameter, no risk rule. ----
+        # ---- Admin · reference data ------------------------------------
         #
-        # These are REFERENCE shape on purpose. They are real calls with real
-        # responses, but they describe the API rather than the vendor, and
-        # rendering them among the findings puts a list of sortable field
-        # names in front of a client with no explanation of why it is in
-        # their report.
-        if check_id == "courtcaps":
-            data = ec.search_capabilities()
-            return Finding(check_id, CheckStatus.PASS,
-                           f"{len(data['fields'])} searchable field(s)",
-                           "The authoritative list of Case Search filters.",
-                           raw=data,
-                           facts=factsets.catalog(
-                               "The filters this account's Case Search accepts. "
-                               "Checked before every search so an unsupported "
-                               "filter fails loudly instead of being ignored.",
-                               list(data.get("fields") or []),
-                           ))
-
-        if check_id == "courtenums":
-            data = ec.enums(get("types", "caseStatus,benchType") or "caseStatus,benchType")
-            return Finding(check_id, CheckStatus.PASS,
-                           f"{len(data)} enum group(s)",
-                           "Live codes — fetched rather than hard-coded.", raw=data,
-                           facts=factsets.catalog(
-                               "Case status and bench type codes, read live from "
-                               "the source rather than hard-coded here.",
-                               list(data.keys()) if isinstance(data, dict) else [],
-                           ))
-
-        if check_id == "courtstructure":
-            rows = ec.court_structure(get("state") or None,
-                                      get("districtCode") or None)
-            return Finding(check_id, CheckStatus.PASS, f"{len(rows)} entries",
-                           "High courts appear as districts and the Supreme "
-                           "Court as a state.", raw={"rows": rows},
-                           facts=factsets.catalog(
-                               "The court hierarchy this search covers. High "
-                               "courts appear as districts and the Supreme Court "
-                               "as a state.",
-                               [str(r.get("name") or r.get("district") or r)
-                                for r in rows if isinstance(r, (dict, str))],
-                           ))
-
-        if check_id == "courtdates":
-            dates = ec.available_dates(
-                state=get("state"), districtCode=get("districtCode"),
-                courtComplexCode=get("courtComplexCode"),
-                courtNo=get("courtNo"), court=get("court"),
-            )
-            return Finding(check_id, CheckStatus.PASS, f"{len(dates)} date(s)",
-                           "Dates holding cause-list data.", raw={"dates": dates},
-                           facts=factsets.catalog(
-                               "Dates for which this court has cause-list data.",
-                               [_human_date(d) or str(d) for d in dates],
-                           ))
-
+        # FIVE CHECKS WERE REMOVED FROM HERE ON 2026-12-02: `courtcaps`,
+        # `courtenums`, `courtstructure`, `courtdates` and `courtchecks`.
+        # They were real calls returning real data, and the data was about
+        # the API rather than about the vendor — a client dossier carrying
+        # a block titled "Account & Data Freshness" whose best row read
+        # "45 searchable field(s)".
+        #
+        # `courtdates` never worked at all: it sent whatever filters the
+        # analyst happened to type, which was usually none, and the
+        # provider answered `400 MISSING_FILTER: At least one filter
+        # parameter must be provided`. Every run printed a failure.
+        #
+        # The adapter methods behind them are still there and still
+        # tested. `ec.search_capabilities()` in particular is called
+        # INTERNALLY by case search to validate filter names, so it was
+        # never the check that mattered. See the note in catalog/checks.py.
+        #
+        # `caserefresh` stays: it is paid, and unlike the five it re-pulls
+        # a real case from the court rather than describing the API.
         if check_id == "caserefresh":
             cnr = get("cnr") or _first_cnr(prior)
             if not cnr:
@@ -2294,22 +2327,6 @@ class CheckRunner:
                 raw=data,
                 facts=factsets.job_receipt(data, what="A case refresh"),
             )
-
-        if check_id == "courtchecks":
-            data = ec.list_legal_checks(
-                status=get("status") or None,
-                page_size=int(get("page_size", "20") or 20),
-            )
-            return Finding(check_id, CheckStatus.PASS,
-                           f"{len(data['items'])} legal check(s)",
-                           "Every check submitted on this account.", raw=data,
-                           facts=factsets.catalog(
-                               "Legal checks submitted on this account — an "
-                               "account-level record, not a finding about this "
-                               "vendor.",
-                               [str((i or {}).get("code") or i)
-                                for i in (data.get("items") or [])],
-                           ))
 
         # ---- Litigation · eCourtsIndia LegalCheck ---------------------
         if check_id == "court":

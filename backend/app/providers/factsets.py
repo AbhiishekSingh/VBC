@@ -2091,11 +2091,22 @@ def case_search(data: dict, *, subject: str | None = None) -> dict:
             f"account's capability catalog, so the server may have ignored them.",
         ))
 
+    coverage = _search_coverage(data)
+    if coverage:
+        flags.append(coverage)
+
+    pending = sum(1 for r in rows
+                  if str(r.get("case_status") or "").upper() == "PENDING")
+
     return F.build(
         F.TABLE,
         stats=[
             F.stat("Cases matched", data.get("count"),
                    tone="warn" if data.get("count") else "good"),
+            # PENDING IS THE FACT THAT MATTERS. A live matter is a current
+            # exposure; one disposed in 2019 is history. The table showed
+            # neither — every row looked the same.
+            F.stat("Live matters", pending, tone="warn" if pending else "good"),
             F.stat("Complete records", len(rows) - len(hollow)),
             F.stat("Index stubs", len(hollow), tone="warn" if hollow else "neutral"),
         ],
@@ -2103,21 +2114,34 @@ def case_search(data: dict, *, subject: str | None = None) -> dict:
         rows=F.table(
             [
                 F.column("cnr", "CNR", format="id"),
+                # Three columns the payload carried and the table did not
+                # show, added 2026-12-02.
+                F.column("status", "Status"),
+                F.column("next_hearing", "Next hearing", format="date"),
                 F.column("case_type", "Type"),
                 F.column("court", "Court"),
                 F.column("filed", "Filed", format="date"),
                 F.column("petitioners", "Petitioners"),
                 F.column("respondents", "Respondents"),
+                F.column("match", "Match", align="right"),
+                F.column("matched_on", "Matched on"),
             ],
             [
                 {
                     "cnr": r.get("cnr"),
+                    "status": r.get("case_status"),
+                    "next_hearing": F.human_date(r.get("next_hearing_date")),
                     "case_type": None if str(r.get("case_type") or "").upper() == "UNKNOWN"
                     else r.get("case_type"),
                     "court": r.get("court_name") or r.get("court"),
                     "filed": F.human_date(r.get("filing_date")),
                     "petitioners": ", ".join(r.get("petitioners") or []) or None,
                     "respondents": ", ".join(r.get("respondents") or []) or None,
+                    "match": _party_match(r, subject),
+                    # WHICH search term produced this row. With several
+                    # spellings searched, it is the quickest way to see
+                    # that a hit came from the loosest one.
+                    "matched_on": r.get("matched_name"),
                 }
                 for r in rows
             ],
@@ -2126,6 +2150,60 @@ def case_search(data: dict, *, subject: str | None = None) -> dict:
                        "search of the connected registries only.",
         ),
         flags=flags,
+    )
+
+
+def _party_match(row: dict, subject: str | None) -> str | None:
+    """How close this row's parties are to the vendor on file, as a %.
+
+    NOT A FILTER. The provider's matching is fuzzy and a live search for
+    "Zepto" returned Kepto Fintech, Zepo Technologies, Zeto Engineers and
+    a person called DEPTO NARAYAN — alongside genuine hits and alongside
+    group companies trading under the same brand. Dropping the low
+    scorers would also drop a vendor litigating under a trade name, so
+    every row stays and the reviewer gets something to sort by.
+
+    Scored against the BEST of the petitioners and respondents, because
+    the vendor may be on either side.
+    """
+    if not subject:
+        return None
+    names = [str(n) for n in
+             (row.get("petitioners") or []) + (row.get("respondents") or []) if n]
+    if not names:
+        return None
+    best = max(name_similarity(n, subject) for n in names)
+    return f"{round(best * 100)}%"
+
+
+def _search_coverage(data: dict) -> dict | None:
+    """Say when the result is a PAGE rather than a total.
+
+    The live Zepto search reported 36 cases. The provider held 282 and
+    returned 20 per name — the `searched` block said so and the screen
+    did not. "36 cases" read as the complete litigation picture of a
+    company with up to 282 candidate matches against it.
+    """
+    searched = [s for s in (data.get("searched") or []) if isinstance(s, dict)]
+    if not searched:
+        return None
+
+    capped = [s for s in searched
+              if isinstance(s.get("total"), int) and isinstance(s.get("hits"), int)
+              and s["total"] > s["hits"]]
+    if not capped:
+        return None
+
+    lines = "; ".join(
+        f"“{s.get('name')}” — {s['total']} found, {s['hits']} read"
+        for s in capped
+    )
+    return F.flag(
+        "warn", "Results are capped — this is not the whole list",
+        f"{lines}. The provider returns a fixed page per search term, so "
+        f"the rows below are a sample of what it holds, not a count of "
+        f"this vendor's litigation. Narrow by court or filing date, or "
+        f"treat the total as the number to explain.",
     )
 
 
@@ -2147,6 +2225,8 @@ def case_detail(data: dict) -> dict:
             "warn", "Matter is live",
             "A pending case is a current exposure, not history.",
         ))
+
+    timeline, timeline_note = _case_timeline(data)
 
     return F.build(
         F.DETAIL,
@@ -2183,9 +2263,194 @@ def case_detail(data: dict) -> dict:
             F.field("Police station", data.get("police_station")),
             F.field("Source last modified", F.human_date(data.get("data_last_modified")),
                     format="date"),
-        ],
+        ] + _case_extra_fields(data),
+        rows=timeline,
+        documents=_case_order_documents(data),
+        note=timeline_note,
         flags=flags,
     )
+
+
+def _people(names) -> str | None:
+    """Advocate names, deduplicated, in the order the court listed them."""
+    out: list[str] = []
+    for n in names or []:
+        text = str(n.get("name") if isinstance(n, dict) else n or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return ", ".join(out) or None
+
+
+def _case_extra_fields(data: dict) -> list[dict]:
+    """Fields the payload carried and the dossier did not show.
+
+    Added 2026-12-02 after a live consumer-complaint payload was read
+    next to the screen rendering it. Only the ones that say something
+    are appended — a row of "not returned" for every empty list teaches
+    a reader to stop reading the list.
+    """
+    out: list[dict] = []
+
+    # Where the matter STANDS, which is not whether it is open. Status
+    # reads PENDING on a case that has been adjourned six times running.
+    stage = data.get("stage_of_case_raw") or data.get("stage_of_case")
+    if stage:
+        out.append(F.field(
+            "Stage", stage,
+            note="The court's own stage code for the last hearing. "
+                 "ADJOURN six times running and a matter being argued "
+                 "are both 'PENDING'.",
+        ))
+    if data.get("last_hearing_date"):
+        out.append(F.field("Last hearing",
+                           F.human_date(data["last_hearing_date"]), format="date"))
+    if data.get("bench_name"):
+        out.append(F.field("Bench", data["bench_name"]))
+
+    gap = data.get("filing_to_first_hearing_days")
+    if isinstance(gap, int):
+        out.append(F.field("Filing to first hearing", gap, format="count",
+                           note="Days. Zero means the court listed it the "
+                                "day it was filed."))
+
+    for label, key in (("Petitioner advocates", "petitioner_advocates"),
+                       ("Respondent advocates", "respondent_advocates")):
+        people = _people(data.get(key))
+        if people:
+            out.append(F.field(label, people))
+
+    # Counts, and ONLY when non-zero. Each of these changes what the
+    # matter is; none of them was on the screen.
+    for label, key, note in (
+        ("Linked cases", "linked_cases",
+         "Matters the court has connected to this one."),
+        ("Tagged matters", "tagged_matters", None),
+        ("Notices", "notices", None),
+        ("Caveats", "caveats",
+         "A caveat means somebody asked to be heard before any order."),
+        ("Documents filed", "filed_documents", None),
+        ("Interlocutory applications", "interlocutory_applications",
+         "Interim applications within the case. A high count marks a "
+         "heavily contested matter rather than a dormant file."),
+    ):
+        rows = data.get(key) or []
+        if rows:
+            out.append(F.field(label, len(rows), format="count", note=note))
+
+    return out
+
+
+def _case_timeline(data: dict) -> tuple[dict | None, str | None]:
+    """Every hearing and every order, one list, newest first.
+
+    WHY THIS EXISTS, 2 DEC 2026
+    ---------------------------
+    The screen showed "Hearings 8" and "Orders 5" as two numbers and
+    threw away the thirteen rows behind them. A matter adjourned six
+    times without being heard and a matter argued over six sittings are
+    both "8", and they are not the same case.
+
+    Hearings and orders are merged rather than tabled separately
+    because the facts envelope carries one table, and because they are
+    one sequence in life: the court sits, and an order follows. Reading
+    them apart means reconstructing the order by eye.
+    """
+    hearings = data.get("hearing_history") or []
+    orders = data.get("interim_orders") or []
+    if not hearings and not orders:
+        return None, None
+
+    rows: list[dict] = []
+    for h in hearings:
+        if not isinstance(h, dict):
+            continue
+        rows.append({
+            "date": h.get("hearingDate") or h.get("businessOnDate"),
+            "event": "Hearing",
+            "purpose": h.get("purposeOfListing"),
+            # The court writes several names into one string, comma
+            # separated, in a different order on different rows.
+            "judge": ", ".join(
+                p.strip() for p in str(h.get("judge") or "").split(",") if p.strip()
+            ) or None,
+        })
+    for o in orders:
+        if not isinstance(o, dict):
+            continue
+        rows.append({
+            "date": o.get("orderDate"),
+            "event": "Order",
+            # The file name is the only identifier the provider gives an
+            # interim order. The text itself is below, under Documents.
+            "purpose": o.get("orderUrl"),
+            "judge": None,
+        })
+
+    # Newest first, and rows the court gave NO date to go last rather
+    # than being dropped. Two such rows arrived in the live payload —
+    # "REGISTERED" and "Hearing - 0" — and they are real entries.
+    rows.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
+    undated = sum(1 for r in rows if not r.get("date"))
+
+    return F.table(
+        [
+            F.column("date", "Date", format="date"),
+            F.column("event", "Event"),
+            F.column("purpose", "Purpose / file"),
+            F.column("judge", "Before"),
+        ],
+        [
+            {
+                "date": F.human_date(r["date"]) if r.get("date") else None,
+                "event": r["event"],
+                "purpose": r.get("purpose"),
+                "judge": r.get("judge"),
+            }
+            for r in rows
+        ],
+        total=len(rows),
+        empty_note="The court recorded no hearings or orders on this matter.",
+    ), (
+        # NOT F.plural — it appends an "s" and gives "2 entrys".
+        f"{undated} timeline {'entry' if undated == 1 else 'entries'} "
+        f"carried no date from the court and "
+        f"{'is' if undated == 1 else 'are'} listed last. The court records "
+        f"them without one; they are shown rather than dropped."
+        if undated else None
+    )
+
+
+def _case_order_documents(data: dict) -> list[dict] | None:
+    """Interim orders, with what each one actually says.
+
+    The screen reported `order_count: 5`. The five orders were in the
+    payload, each with its date and the court's own text, and none of it
+    was shown — on a consumer complaint where the orders are the only
+    record of what happened at each sitting.
+
+    NO ``href``. The provider gives a bare file name, `order-1.pdf`,
+    which is not a URL this application serves; rendering it as a link
+    would produce five broken links. The order PDF is fetched by the
+    separate `courtorders` check, which pays for it.
+    """
+    orders = [o for o in (data.get("interim_orders") or []) if isinstance(o, dict)]
+    if not orders:
+        return None
+
+    orders.sort(key=lambda o: str(o.get("orderDate") or ""), reverse=True)
+    out = []
+    for o in orders:
+        when = F.human_date(o.get("orderDate")) or "Date not given"
+        out.append(F.document(
+            f"Interim order · {when}",
+            "order",
+            # Court orders arrive in the language of the court. This one
+            # is Marathi. It is shown as the court wrote it — translating
+            # it here would put our words in a judge's mouth on an audit
+            # file.
+            excerpt=str(o.get("description") or "").strip() or None,
+        ))
+    return out
 
 
 def hearings(data: dict) -> dict:
@@ -2423,7 +2688,24 @@ def causelist(data: dict, *, subject: str | None = None) -> dict:
                 for r in rows
             ],
             total=data.get("count"),
-            empty_note="Nothing scheduled under this name.",
+            # "Nothing scheduled under this name" was accurate and was
+            # read as "this vendor has no hearings" — which the court
+            # search in the same run disproves, listing hearings months
+            # out. A cause list is the DAILY list a court publishes a few
+            # days ahead; a hearing set for next February is on no cause
+            # list that exists today. Zero here is the expected answer,
+            # not a finding, and the empty state has to say so.
+            empty_note=(
+                "Nothing matched this name on the cause lists published "
+                "so far. That is NOT the same as no upcoming hearings: a "
+                "cause list is one court's list for one day, published a "
+                "few days ahead, so a hearing listed for next month "
+                "cannot appear here yet. Courts also record the party as "
+                "the clerk typed it, so a different spelling will not "
+                "match. For hearings further out, use Upcoming hearings, "
+                "which looks each case up by its CNR and cannot be "
+                "defeated by a spelling."
+            ),
         ),
         flags=flags,
     )

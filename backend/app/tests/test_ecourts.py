@@ -487,14 +487,19 @@ def test_first_cnr_comes_from_the_search_results():
 
 def test_admin_checks_feed_nothing():
     """Reference data is not evidence about a vendor. These must not touch
-    a SCAN parameter or a risk rule."""
+    a SCAN parameter or a risk rule.
+
+    This used to cover six checks. Five were removed from the catalog on
+    2026-12-02 because they described the API rather than the vendor and
+    were printing on client dossiers; `caserefresh` stays, because it
+    re-pulls a real case from the court. `test_ecourts_pricing.py`
+    asserts the other five are gone.
+    """
     from app.catalog.checks import check
 
-    for cid in ("courtcaps", "courtenums", "courtstructure", "courtdates",
-                "caserefresh", "courtchecks"):
-        definition = check(cid)
-        assert definition.admin is True, cid
-        assert definition.feeds == (), cid
+    definition = check("caserefresh")
+    assert definition.admin is True
+    assert definition.feeds == ()
 
 
 def test_case_refresh_is_reported_as_queued_not_done():

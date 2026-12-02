@@ -1837,6 +1837,18 @@ input[type='checkbox']:disabled { cursor: not-allowed; }
 .run-value { font-weight: var(--weight-semi); }
 .run-head .btn { flex: none; text-transform: none; letter-spacing: 0; }
 
+/* The fold control for one result among several. Deliberately quiet and
+   narrow: it sits before the ordinal, and the row's own status, value
+   and time stay readable while the body is closed, so a collapsed run
+   still says what it found. */
+.run-head .run-fold {
+  width: 1.75rem;
+  padding-inline: 0;
+  text-align: center;
+  font-size: var(--text-sm);
+  line-height: 1;
+}
+
 /* THE ONE THAT COUNTS, marked on the result itself. Not a tone — a
    statement. Amber or green here would be read as something about the
    finding, and this says nothing about the finding; it says this is the
