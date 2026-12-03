@@ -2114,13 +2114,10 @@ input[type='checkbox']:disabled { cursor: not-allowed; }
 .hist-table .c-vendor .cell-sub {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* Result is allowed to WRAP. It hugs its content so the money is not
-   separated from its rows by a column of empty space — but `nowrap`
-   made "Needs confirmation" an unbreakable ~9rem, which pushed the
-   table past the container and slid the label under the pinned Cost
-   cell. Two short lines cost nothing; an overlapped column costs the
-   reader the status. */
-.hist-table .c-res { width: 1%; max-width: 9rem; }
+/* The Result column was removed on 3 Dec 2026 — this page is a spend
+   ledger and the outcome of a call belongs with its evidence on the
+   findings screen. Its width rule and the `.res` dot styles went with
+   it; the Result FILTER above the table is unaffected. */
 
 .hist-table .cell-main { font-size: var(--step-0); }
 .hist-table .cell-sub { font-size: var(--step--1); color: var(--ink-4); margin-top: 2px; }
@@ -2151,33 +2148,12 @@ input[type='checkbox']:disabled { cursor: not-allowed; }
    against the pinned Cost column. */
 .day-sum { float: right; color: var(--ink-2); }
 
-/* A result marker. A dot and a word rather than a filled badge: this is
-   a list read for numbers, and a column of saturated chips competes
-   with the figures beside it. */
-.res {
-  display: inline-flex; align-items: flex-start; gap: var(--space-2);
-  font-size: var(--step--1); line-height: 1.3;
-}
-.res-dot {
-  width: 7px; height: 7px; border-radius: 50%; flex: none;
-  margin-top: 0.4em;
-}
-.res-pass { color: var(--pass); }
-.res-pass .res-dot { background: var(--pass); }
-.res-warn { color: var(--warn); }
-.res-warn .res-dot { background: var(--warn); }
-.res-adverse { color: var(--adverse); }
-.res-adverse .res-dot { background: var(--adverse); }
-.res-unchecked, .res-neutral, .res-accent { color: var(--ink-4); }
-.res-unchecked .res-dot, .res-neutral .res-dot { background: var(--unchecked); }
-.res-accent .res-dot { background: var(--accent); }
-
 /* A call whose result was set aside. DIMMED, NEVER HIDDEN: the money
    was spent and the invoice says so, and a ledger that quietly drops
    rows is the defect retiring the delete was meant to close.
    Dimmed BY COLOUR, not opacity — `opacity` makes the pinned Cost cell
-   translucent, so the Result column scrolls underneath and shows
-   through the money. */
+   translucent, so columns scroll underneath and show through the
+   money. */
 .hist-table tr.is-aside .cell-main,
 .hist-table tr.is-aside .asked-val,
 .hist-table tr.is-aside .linklike { color: var(--ink-4); }

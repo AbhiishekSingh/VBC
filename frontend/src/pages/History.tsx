@@ -64,13 +64,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { api } from '@/api'
-import {
-  Callout,
-  EmptyState,
-  STATUS_LABEL,
-  STATUS_TONE,
-  rupees,
-} from '@/components/ui'
+// STATUS_TONE went with the Result column on 3 Dec 2026. STATUS_LABEL
+// stays — the Result filter still names the statuses it offers.
+import { Callout, EmptyState, STATUS_LABEL, rupees } from '@/components/ui'
 import { useToast } from '@/hooks/useToast'
 import type { CheckStatus, HistoryRow, HistoryPage } from '@/types/domain'
 
@@ -574,7 +570,13 @@ export default function History() {
                 <th className="c-vendor">Vendor</th>
                 <th className="c-check">Check</th>
                 <th className="c-asked">Asked</th>
-                <th className="c-res">Result</th>
+                {/* RESULT COLUMN REMOVED 3 DEC 2026. This page is a
+                    spend ledger — what was called, against what, for
+                    how much — and the outcome of a call belongs on the
+                    findings screen, where the evidence sits beside it.
+                    The Result FILTER above is kept: narrowing the
+                    ledger to the calls that failed is a different
+                    question from reading an outcome off every row. */}
                 <th className="c-cost">Cost</th>
               </tr>
             </thead>
@@ -692,22 +694,13 @@ function Row({ row, onVendor }: { row: HistoryRow; onVendor: () => void }) {
       </td>
       <td className="c-asked">
         <span className="asked-val">{asked || '—'}</span>
-      </td>
-      <td className="c-res">
-        {/* A dot and a word rather than a filled badge. This is a list
-            read for numbers, and a column of saturated chips competes
-            with the figures beside it. */}
-        <span
-          className={`res res-${STATUS_TONE[row.status]}`}
-          title={STATUS_LABEL[row.status]}
-        >
-          <i className="res-dot" />
-          {STATUS_LABEL[row.status]}
-        </span>
-        {/* WHY IT WAS SET ASIDE, in the ledger as well as on Step 3. The
-            row stays because the money was spent; the reason stays
-            because "why is this call on my invoice" is the question it
-            will be read with. */}
+        {/* WHY IT WAS SET ASIDE, in the ledger as well as on Step 3.
+            This sat in the Result column; it moved here rather than
+            going with it. The row stays because the money was spent,
+            and the reason stays because "why is this call on my
+            invoice" is the question this page is read with — a set-
+            aside call with no reason beside it is the one line on the
+            ledger nobody can answer for. */}
         {row.ignoredAt && (
           <div className="aside-why">Set aside — {row.ignoreReason}</div>
         )}
