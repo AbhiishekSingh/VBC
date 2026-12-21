@@ -676,3 +676,26 @@ def test_keep_orders_reads_the_ai_checks_extracted_text():
         _runner_stub(), [order], "vendor-1", "courtorderai")
 
     assert rows[0]["text_source"] == "filed"
+
+
+def test_order_checks_read_case_detail_from_the_database_on_a_rerun():
+    """`prior` holds only what ran in THIS run.
+
+    Re-running `courtorderai` on its own left `prior["casedetail"]` unset, so
+    the check reported "No orders to read" about a case whose six orders were
+    already stored — the same failure `_master_on_file` exists to prevent.
+    The fallback reads the PRIMARY stored case detail instead.
+    """
+    from app.services.runner import _order_files
+
+    stored_case_detail = {
+        "cnr": "CESAHEX010842006",
+        "judgment_orders": [],
+        "interim_orders": [
+            {"orderUrl": "order-1.pdf", "orderDate": "2026-03-30"},
+            {"orderUrl": "order-6.pdf", "orderDate": "2026-08-13"},
+        ],
+    }
+
+    assert _order_files(stored_case_detail) == ["order-1.pdf", "order-6.pdf"]
+    assert _order_files({}) == []

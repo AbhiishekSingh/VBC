@@ -2260,7 +2260,16 @@ class CheckRunner:
 
         if check_id in ("courtorders", "courtorderai"):
             detail = prior.get("casedetail")
-            raw = (detail.raw or {}) if detail else {}
+            # `prior` holds only what ran in THIS run. Re-running the order
+            # checks on their own — a delta or single-check rerun — left it
+            # empty and reported "No orders to read" about a case whose
+            # orders were sitting in the database, fetched and paid for
+            # minutes earlier. Same failure as the one `_master_on_file`
+            # exists to prevent; the dependency is different, the shape is
+            # identical. So when case detail is not being run, read the one
+            # already on file.
+            raw = ((detail.raw or {}) if detail
+                   else self._primary_raw(vendor.id, "casedetail"))
             cnr = raw.get("cnr")
             files = _order_files(raw)[: self.settings.ecourts_max_orders]
             if not cnr or not files:
@@ -2607,6 +2616,24 @@ class CheckRunner:
         if not isinstance(raw, dict) or not isinstance(raw.get("payload"), dict):
             return None
         return raw
+
+    def _primary_raw(self, vendor_id: str, check_id: str) -> dict:
+        """The PRIMARY stored payload for a check, or {}.
+
+        Deliberately not `_prior_raw`: migration 0010 dropped the one-row
+        -per-check constraint and left only "one PRIMARY per check", so a
+        check with more than one result makes that method's `.one_or_none()`
+        raise MultipleResultsFound. This filters on `is_primary`, which the
+        partial unique index still guarantees to be at most one.
+        """
+        row = self.session.query(VendorCheck).filter(
+            VendorCheck.vendor_id == vendor_id,
+            VendorCheck.check_id == check_id,
+            VendorCheck.is_primary.is_(True),
+        ).one_or_none()
+        if row is None or not isinstance(row.raw_response, dict):
+            return {}
+        return row.raw_response
 
     def _prior_raw(self, vendor_id: str, check_id: str) -> dict:
         """What a previous run stored for this check, if anything.
