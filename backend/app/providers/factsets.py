@@ -2585,7 +2585,9 @@ def orders(cnr: str, fetched: list[dict], *, generated: bool = False) -> dict:
     """
     docs = []
     for order in fetched:
-        text = order.get("markdown") or order.get("content") or ""
+        # `courtorderai` files its text as `extracted_text`, not `markdown`.
+        text = (order.get("markdown") or order.get("extracted_text")
+                or order.get("content") or "")
         name = str(order.get("filename") or order.get("order") or "Order")
 
         if order.get("pdf_base64") or order.get("href"):

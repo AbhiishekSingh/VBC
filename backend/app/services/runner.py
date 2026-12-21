@@ -2491,6 +2491,11 @@ class CheckRunner:
         out = []
         for order in fetched:
             row = dict(order)
+            # MUST be bound before the branches below. `courtorderai` orders
+            # carry no pdf_base64 at all, so `if blob:` never ran and the
+            # `elif content:` further down raised UnboundLocalError — the
+            # check crashed on every case, having already paid for the call.
+            content = b""
             blob = row.get("pdf_base64")
             if blob:
                 try:
@@ -2514,7 +2519,11 @@ class CheckRunner:
             # a person reads, and it is the only one of the two that opens
             # in a panel rather than a viewer. Stored on the same terms as
             # the PDF so both survive a re-render of the facts.
-            text = str(row.get("markdown") or row.get("content") or "")
+            # `courtorders` files it as `markdown`; `courtorderai` files the
+            # same text as `extracted_text`. Reading only the first spelling
+            # threw the AI check's text away and left the panel empty.
+            text = str(row.get("markdown") or row.get("extracted_text")
+                       or row.get("content") or "")
             if text.strip():
                 row["text_source"] = "filed"
             elif content:

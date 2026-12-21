@@ -617,3 +617,62 @@ def test_order_filenames_come_from_orderUrl_not_filename():
     names = _order_files(_real())
     assert names[0] == "order-10.pdf"      # judgment first
     assert "order-1.pdf" in names
+
+class _KeepOrdersStub:
+    """Just enough of CheckRunner for `_keep_orders`: it touches only the
+    document store and OCR, and neither is under test here."""
+
+    def _keep_document(self, content, vendor_id, check_id, filename, kind="pdf"):
+        return None, "not stored in this test"
+
+    def _ocr(self, content, check_id):
+        return None
+
+
+def _runner_stub():
+    return _KeepOrdersStub()
+
+def test_keep_orders_survives_an_order_with_no_pdf_and_no_markdown():
+    """`courtorderai` returns `extractedText`, and NO `pdf_base64` at all.
+
+    `_keep_orders` bound `content` only inside `if blob:` and then read it in
+    an `elif content:` branch, so the AI check raised
+
+        UnboundLocalError: local variable 'content' referenced before assignment
+
+    on every case — after the call had been made and billed. The UI showed
+    "Unexpected error" with no stored payload, which reads as a provider
+    outage rather than our own crash.
+    """
+    from app.services.runner import CheckRunner
+
+    order = {
+        "cnr": "CESAHEX010842006",
+        "filename": "order-1.pdf",
+        "extracted_text": "",
+        "ai_analysis": {},
+        "provider_model_generated": True,
+    }
+    rows = CheckRunner._keep_orders(
+        _runner_stub(), [order], "vendor-1", "courtorderai")
+
+    assert len(rows) == 1
+    assert "text_source" not in rows[0]      # nothing to read, and no crash
+
+
+def test_keep_orders_reads_the_ai_checks_extracted_text():
+    """Order text arrives as `markdown` from `courtorders` and as
+    `extracted_text` from `courtorderai`. Reading only the first spelling
+    silently discarded the AI check's text."""
+    from app.services.runner import CheckRunner
+
+    order = {
+        "cnr": "CESAHEX010842006",
+        "filename": "order-6.pdf",
+        "extracted_text": "ORDER\n\nThe order is reserved.",
+        "provider_model_generated": True,
+    }
+    rows = CheckRunner._keep_orders(
+        _runner_stub(), [order], "vendor-1", "courtorderai")
+
+    assert rows[0]["text_source"] == "filed"
